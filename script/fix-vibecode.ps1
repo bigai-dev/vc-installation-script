@@ -94,6 +94,15 @@ $ErrorActionPreference = "Continue"
 
 $script:StartTime = Get-Date
 
+# A fingerprint of this file, taken before anything else. The window that is
+# later given Windows permission checks its own copy against it, so a file that
+# was changed after this point is never run with permission.
+$script:SelfHash = $null
+try { $script:SelfHash = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256 -ErrorAction Stop).Hash } catch { }
+# Windows PowerShell by its full path: anything started WITH permission is
+# named exactly, never looked up by name (a look-alike could sit earlier on PATH).
+$script:WindowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+
 # Force the console into UTF-8 so winget/npm output (which is UTF-8) renders
 # correctly on systems with a non-Latin OEM code page (e.g. CP936 Chinese).
 # Without this, output appears as garbled characters (mojibake).
@@ -120,12 +129,27 @@ $script:LogPath = $null
 if (-not $DiagnoseOnly) {
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $script:LogPath = Join-Path $env:TEMP "fix-vibecode-$stamp.log"
-    if ($MachineToolsOnly) { $script:LogPath = Join-Path $ResultDir "vca-setup-admin-$stamp.log" }
-    try {
-        Start-Transcript -Path $script:LogPath -Force | Out-Null
-    } catch {
-        Write-Host "Could not start transcript: $($_.Exception.Message)" -ForegroundColor Yellow
+    if ($MachineToolsOnly) {
+        # This window has Windows permission, and $ResultDir is a folder the
+        # student's account can change. So the log gets a name nobody can guess
+        # in advance, must not exist yet, and is never written through a link -
+        # that way it cannot be pointed at some other file on the PC. If any of
+        # that fails, this window simply keeps no log.
         $script:LogPath = $null
+        try {
+            $dirItem   = Get-Item -LiteralPath $ResultDir -Force -ErrorAction Stop
+            $isLink    = [bool]($dirItem.Attributes -band [IO.FileAttributes]::ReparsePoint)
+            $candidate = Join-Path $ResultDir ("vca-setup-admin-$stamp-" + [Guid]::NewGuid().ToString('N').Substring(0, 12) + '.log')
+            if ($dirItem.PSIsContainer -and -not $isLink -and -not (Test-Path -LiteralPath $candidate)) { $script:LogPath = $candidate }
+        } catch { }
+    }
+    if ($script:LogPath) {
+        try {
+            Start-Transcript -Path $script:LogPath -Force | Out-Null
+        } catch {
+            Write-Host "Could not start transcript: $($_.Exception.Message)" -ForegroundColor Yellow
+            $script:LogPath = $null
+        }
     }
 }
 
@@ -233,6 +257,7 @@ Say "=================================================================" Cyan
 if ($MachineToolsOnly) {
     Say "  This extra window installs the tools that need Windows permission." Gray
     Say "  Leave it open - it closes by itself when it has finished." Gray
+    Say "  (running from $PSScriptRoot)" DarkGray
 } else {
     Say "  This installs and checks Python, Node.js, Git, GitHub CLI," Gray
     Say "  Supabase CLI, Vercel CLI and Claude Code, then signs you in." Gray
@@ -358,6 +383,15 @@ function Refresh-Path {
     )
 }
 
+# Chocolatey by its full path. It installs itself under ProgramData, where only
+# administrators can change files - so a look-alike choco.exe somewhere else on
+# PATH is never the one that gets run with Windows permission.
+function Get-ChocoExe {
+    $exe = Join-Path $env:ProgramData 'chocolatey\bin\choco.exe'
+    if (Test-Path -LiteralPath $exe -PathType Leaf) { return $exe }
+    return $null
+}
+
 # ---------- Bootstrap Chocolatey (fallback when winget is missing) ----------
 function Install-Chocolatey {
     if (Get-Command choco -ErrorAction SilentlyContinue) {
@@ -373,7 +407,7 @@ function Install-Chocolatey {
                      "Invoke-Expression ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))"
         $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($bootstrap))
         try {
-            $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -PassThru -ErrorAction Stop `
+            $p = Start-Process -FilePath $script:WindowsPowerShell -Verb RunAs -PassThru -ErrorAction Stop `
                 -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded)
             $null = $p.Handle
             $p.WaitForExit()
@@ -425,14 +459,18 @@ function Invoke-PackageInstall {
         # "upgrade" installs the package if it's missing AND upgrades it if an
         # older version is there ("install" would just skip it).
         $chocoArgs = @('upgrade', $ChocoId, '-y', '--no-progress') + $ChocoExtraArgs
-        if ($script:IsElevated) {
-            & choco @chocoArgs | Out-Host
+        $chocoExe  = Get-ChocoExe
+        if (-not $chocoExe) {
+            Fail "Chocolatey is not in its usual place ($env:ProgramData\chocolatey), so it was not used."
+            $global:LASTEXITCODE = 1
+        } elseif ($script:IsElevated) {
+            & $chocoExe @chocoArgs | Out-Host
         } else {
             # Chocolatey installs for the whole PC and needs Administrator; this
             # window runs as the student. Run just this install with permission.
             Info "Windows will ask for permission - click Yes."
             try {
-                $p = Start-Process -FilePath 'choco.exe' -Verb RunAs -PassThru -ErrorAction Stop -ArgumentList $chocoArgs
+                $p = Start-Process -FilePath $chocoExe -Verb RunAs -PassThru -ErrorAction Stop -ArgumentList $chocoArgs
                 $null = $p.Handle
                 $p.WaitForExit()
                 $global:LASTEXITCODE = $p.ExitCode
@@ -559,7 +597,11 @@ function Get-MissingMachineTools {
     return $missing
 }
 
-if (-not $DiagnoseOnly -and -not $MachineToolsOnly -and -not $script:IsElevated) {
+# On a student laptop this window has no Windows permission, so the second
+# window is opened. Cloud test machines always have permission already, so the
+# tests set VCA_TEST_PERMISSION_WINDOW=1 to make this window open it anyway.
+$openPermissionWindow = (-not $script:IsElevated) -or ($env:VCA_TEST_PERMISSION_WINDOW -eq '1')
+if (-not $DiagnoseOnly -and -not $MachineToolsOnly -and $openPermissionWindow) {
     $missingTools = @(Get-MissingMachineTools)
     $needPermission = @($missingTools | Where-Object { $_ -ne 'claude' })
     if ($needPermission.Count -gt 0) {
@@ -570,14 +612,42 @@ if (-not $DiagnoseOnly -and -not $MachineToolsOnly -and -not $script:IsElevated)
         Say "    Click YES. A second window opens, installs these, and closes by itself." Yellow
         Say "    (If it asks for a password or PIN instead, enter the one for this PC.)" Yellow
         Write-Host ""
-        $childArgs = @(
-            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"",
-            '-MachineToolsOnly', '-MachineTools', ($missingTools -join ','),
-            '-DesktopUserSid', $script:MySid, '-ResultDir', "`"$ResultDir`""
-        )
+        # The second window runs with Windows permission, so it must not run a
+        # file that this account could still change. It is handed a short fixed
+        # command instead, which copies this script into a new folder under
+        # Program Files (only administrators can change files there), checks the
+        # copy against the fingerprint taken when this window started, runs the
+        # copy, and removes it again.
+        $lit = { param([string]$s) "'" + ("$s" -replace "'", "''") + "'" }
+        $adminCommand = @'
+$ErrorActionPreference = 'Stop'
+$ps   = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$dir  = Join-Path $env:ProgramFiles ('vca-setup-' + [Guid]::NewGuid().ToString('N'))
+$code = 1
+try {
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $copy = Join-Path $dir 'fix-vibecode.ps1'
+    Copy-Item -LiteralPath __SRC__ -Destination $copy
+    if ((Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash -ne __HASH__) {
+        throw 'The setup file was changed after it started, so nothing was installed in this window.'
+    }
+    & $ps -NoProfile -ExecutionPolicy Bypass -File $copy -MachineToolsOnly -MachineTools __TOOLS__ -DesktopUserSid __SID__ -ResultDir __DIR__
+    $code = $LASTEXITCODE
+} catch {
+    Write-Host $_.Exception.Message -ForegroundColor Red
+    Start-Sleep -Seconds 8
+} finally {
+    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+}
+exit $code
+'@
+        $adminCommand = $adminCommand.Replace('__SRC__', (& $lit $PSCommandPath)).Replace('__HASH__', (& $lit $script:SelfHash)).Replace('__TOOLS__', (& $lit ($missingTools -join ','))).Replace('__SID__', (& $lit $script:MySid)).Replace('__DIR__', (& $lit $ResultDir))
+        $encodedAdmin = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($adminCommand))
         $child = $null
         try {
-            $child = Start-Process -FilePath 'powershell.exe' -Verb RunAs -PassThru -ErrorAction Stop -ArgumentList $childArgs
+            if (-not $script:SelfHash) { throw 'this setup file could not be read to check it' }
+            $child = Start-Process -FilePath $script:WindowsPowerShell -Verb RunAs -PassThru -ErrorAction Stop `
+                -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encodedAdmin)
         } catch {
             Warn "Windows permission was not given ($($_.Exception.Message))."
             Warn "Carrying on without it - Windows may ask again for each tool."

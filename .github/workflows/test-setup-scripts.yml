@@ -49,6 +49,11 @@ jobs:
         #                Windows account (another admin's password, or a PIN on
         #                Windows 11). It may install only whole-PC tools; the
         #                student's own window then does everything personal.
+        # permission-window: the fixer opens its permission window itself, the
+        #                way it does on a student laptop (where the first window
+        #                has no Windows permission). That window must run a
+        #                checked copy of the script from Program Files, not the
+        #                downloaded file, and tidy the copy away afterwards.
         case: [no-node]
         include:
           - os: windows-2025
@@ -57,6 +62,8 @@ jobs:
             case: lost-download
           - os: windows-2025
             case: other-account
+          - os: windows-2025
+            case: permission-window
     steps:
       - uses: actions/checkout@v7
 
@@ -216,7 +223,33 @@ jobs:
           rem lost-download: npm fetches the program files for Linux instead, so
           rem the Windows ones never arrive (npm ignores --omit=optional for -g).
           if "${{ matrix.case }}"=="lost-download" set "npm_config_os=linux"
+          rem permission-window: cloud machines already have Windows permission,
+          rem so tell the fixer to open its permission window anyway.
+          if "${{ matrix.case }}"=="permission-window" set "VCA_TEST_PERMISSION_WINDOW=1"
           call script\run-fixer.bat < nul
+
+      - name: The permission window ran a checked copy and tidied up (permission-window)
+        if: matrix.case == 'permission-window'
+        shell: powershell
+        run: |
+          $bad = 0
+          $log = Get-ChildItem "$env:TEMP\fix-vibecode-2*.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+          if (-not $log) { Write-Host "::error::No session log found - the fixer did not run"; exit 1 }
+          $text = Get-Content $log.FullName -Raw
+          if ($text -notmatch 'Installing the tools that need Windows permission') { Write-Host "::error::The fixer never tried to open its permission window"; $bad++ }
+          if ($text -notmatch 'The second window has finished') { Write-Host "::error::The permission window did not finish cleanly"; $bad++ }
+          $admin = Get-ChildItem script\vca-setup-admin-*.log -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+          if (-not $admin) {
+            Write-Host "::error::The permission window left no log next to the script"; $bad++
+          } else {
+            $adminText = Get-Content $admin.FullName -Raw
+            Write-Host "Permission window log: $($admin.Name)"
+            if ($adminText -notmatch 'running from .*\\vca-setup-[0-9a-f]{32}') { Write-Host "::error::The permission window did not run the checked copy from Program Files"; $bad++ }
+            if ($adminText -notmatch 'Done here') { Write-Host "::error::The permission window did not reach its end"; $bad++ }
+          }
+          $left = @(Get-ChildItem "$env:ProgramFiles\vca-setup-*" -ErrorAction SilentlyContinue)
+          if ($left.Count -gt 0) { Write-Host "::error::The copy in Program Files was not removed: $($left.FullName -join ', ')"; $bad++ }
+          exit $bad
 
       - name: Every tool is OK in the final table
         shell: powershell
