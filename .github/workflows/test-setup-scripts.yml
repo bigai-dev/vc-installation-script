@@ -42,15 +42,21 @@ jobs:
         # no-node:       a laptop without Node.js - the fixer installs it
         # old-node:      like the student PC that failed in Nov 2026 - an old
         #                Node.js and an old Claude Code from npm already there
-        # lost-download: Supabase's and Vercel's program files never arrive,
-        #                like a download that drops on busy Wi-Fi - the fixer
-        #                must notice and repair both by itself
+        # lost-download: npm's program files never arrive, like a download
+        #                that drops on busy Wi-Fi - Supabase must not depend on
+        #                npm at all, and Vercel must repair itself
+        # other-account: the permission window turned out to be a DIFFERENT
+        #                Windows account (another admin's password, or a PIN on
+        #                Windows 11). It may install only whole-PC tools; the
+        #                student's own window then does everything personal.
         case: [no-node]
         include:
           - os: windows-2025
             case: old-node
           - os: windows-2025
             case: lost-download
+          - os: windows-2025
+            case: other-account
     steps:
       - uses: actions/checkout@v7
 
@@ -155,6 +161,43 @@ jobs:
             Write-Host "User PATH: $([Environment]::GetEnvironmentVariable('Path', 'User'))"
           }
 
+      - name: The permission window, as a different Windows account (other-account)
+        if: matrix.case == 'other-account'
+        shell: powershell
+        timeout-minutes: 30
+        run: |
+          # On a student laptop the fixer opens this window itself (one "Yes"
+          # pop-up). Cloud machines can't show that pop-up, so the same window
+          # is started here by hand, told that the person signed in to Windows
+          # is somebody else (a made-up account number).
+          $ErrorActionPreference = 'Continue'
+          Remove-Item Env:npm_config_prefix, Env:npm_config_cache -ErrorAction SilentlyContinue
+          powershell -NoProfile -ExecutionPolicy Bypass -File script\fix-vibecode.ps1 -MachineToolsOnly -MachineTools 'python,node,git,gh,claude' -DesktopUserSid 'S-1-5-21-1111111111-2222222222-3333333333-1001' -ResultDir "$PWD\script"
+          $code = $LASTEXITCODE
+          $bad = 0
+          if ($code -ne 0) { Write-Host "::error::The permission window ended with code $code"; $bad++ }
+          $log = Get-ChildItem script\vca-setup-admin-*.log -ErrorAction SilentlyContinue | Select-Object -Last 1
+          if (-not $log) { Write-Host "::error::The permission window left no log next to the script"; exit 1 }
+          $text = Get-Content $log.FullName -Raw
+          if ($text -notmatch 'different Windows account') { Write-Host "::error::It did not notice it was a different account"; $bad++ }
+          # Nothing personal may be done in that window.
+          foreach ($banned in 'Backing up your current PATH', 'Setting PowerShell execution policy', 'Checking Supabase CLI', 'Checking Vercel CLI', 'Installing Claude Code', 'Signing in to', 'Final verification') {
+            if ($text -match [regex]::Escape($banned)) { Write-Host "::error::The other account's window did a personal step: $banned"; $bad++ }
+          }
+          if (Test-Path "$env:LOCALAPPDATA\Programs\Supabase") { Write-Host "::error::Supabase was installed in the other account's window"; $bad++ }
+          if (Test-Path script\vca-setup-result.txt) { Write-Host "::error::The other account's window wrote the result list"; $bad++ }
+          # The whole-PC tools must now be there for everyone - Python included,
+          # which normally installs for one account only.
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          foreach ($t in 'node', 'git', 'gh') {
+            if (-not (Get-Command $t -ErrorAction SilentlyContinue)) { Write-Host "::error::$t was not installed by the permission window"; $bad++ }
+          }
+          # (Program Files with winget, C:\Python314 with Chocolatey.)
+          $py = @(Get-ChildItem "$env:ProgramFiles\Python3*\python.exe", 'C:\Python3*\python.exe' -ErrorAction SilentlyContinue)
+          Write-Host "Python for the whole PC: $($py.FullName -join ', ')"
+          if (-not $py) { Write-Host "::error::Python was not installed for the whole PC"; $bad++ }
+          exit $bad
+
       - name: Check-only run (-DiagnoseOnly)
         shell: powershell
         run: |
@@ -196,25 +239,67 @@ jobs:
             exit 1
           }
 
-      - name: The fixer repaired Supabase when its program file didn't arrive
-        if: matrix.case == 'lost-download'
+      - name: Supabase comes straight from Supabase, not npm
         shell: powershell
         run: |
-          # In the full run npm fetched the Linux program files, so Supabase
-          # and Vercel installed without the Windows file they need (what a
-          # dropped download or antivirus leaves behind). Vercel's starter
-          # fetches its file by itself; Supabase's can't, so the fixer must
-          # notice and get Supabase's own download instead.
+          # npm's Supabase is a small starter plus a ~150 MB program file that
+          # sometimes never arrives (Nov 2026), and PowerShell blocks the
+          # starter on PCs where "running scripts is disabled" (Dec 2026). So
+          # the fixer downloads Supabase's own supabase.exe first. In the
+          # lost-download case npm could not have delivered a working one at all.
           $ErrorActionPreference = 'Continue'
           $log = Get-ChildItem "$env:TEMP\fix-vibecode-2*.log" | Sort-Object LastWriteTime | Select-Object -Last 1
           $text = Get-Content $log.FullName -Raw
           $bad = 0
-          if ($text -notmatch "npm says supabase is installed, but 'supabase' doesn't run") { Write-Host "::error::The fixer did not notice that Supabase didn't run"; $bad++ }
-          if ($text -notmatch 'Downloading Supabase CLI straight from Supabase') { Write-Host "::error::The fixer did not fall back to Supabase's own download"; $bad++ }
+          if ($text -notmatch 'Downloading Supabase CLI straight from Supabase') { Write-Host "::error::The fixer did not use Supabase's own download"; $bad++ }
+          if ($text -match "Supabase's own download didn't work") { Write-Host "::error::Supabase's own download failed and npm had to step in"; $bad++ }
           $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
           $sb = Get-Command supabase -ErrorAction SilentlyContinue
           Write-Host "A new window finds supabase at: $($sb.Source)"
-          if ($sb.Source -ne "$env:LOCALAPPDATA\Programs\Supabase\supabase.exe") { Write-Host "::error::supabase should now come from Supabase's own download"; $bad++ }
+          if ($sb.Source -ne "$env:LOCALAPPDATA\Programs\Supabase\supabase.exe") { Write-Host "::error::supabase should come from Supabase's own download"; $bad++ }
+          exit $bad
+
+      - name: The fixer checked the tools the way Claude runs them
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $log = Get-ChildItem "$env:TEMP\fix-vibecode-2*.log" | Sort-Object LastWriteTime | Select-Object -Last 1
+          $text = Get-Content $log.FullName -Raw
+          $bad = 0
+          foreach ($needed in 'Checking the tools in a brand-new PowerShell window', 'Checking the tools the way Claude runs them (Git Bash)', 'supabase runs in a new PowerShell window', 'vercel runs in a new PowerShell window') {
+            if ($text -notmatch [regex]::Escape($needed)) { Write-Host "::error::Missing from the log: $needed"; $bad++ }
+          }
+          foreach ($banned in 'but not in Git Bash', 'Git Bash was not found', 'did not answer in a new PowerShell window', 'stays blocked in PowerShell') {
+            if ($text -match [regex]::Escape($banned)) { Write-Host "::error::The fixer reported: $banned"; $bad++ }
+          }
+          exit $bad
+
+      - name: The result list was saved for Claude and the team
+        shell: powershell
+        run: |
+          # Nobody can sign in on a cloud machine, so the three sign-in lines
+          # must say so and the tool lines must be ticked.
+          $ErrorActionPreference = 'Continue'
+          $bad = 0
+          foreach ($f in 'vca-setup-result.txt', 'vca-setup-details.txt', 'vca-setup-status.txt') {
+            if (-not (Test-Path "script\$f")) { Write-Host "::error::script\$f was not written"; $bad++ }
+          }
+          if ($bad) { exit $bad }
+          $lines = @(Get-Content script\vca-setup-result.txt -Encoding UTF8)
+          $lines | ForEach-Object { Write-Host $_ }
+          $tick = [string][char]0x2705
+          $cross = [string][char]0x274C
+          $bytes = [IO.File]::ReadAllBytes("$PWD\script\vca-setup-result.txt")
+          if ($bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB) { Write-Host "::error::The result file starts with a byte-order mark"; $bad++ }
+          if ($lines[1] -ne ' VCA SETUP RESULT' -or $lines[3] -ne ' Laptop: Windows') { Write-Host "::error::The result list does not start the way the handbook shows"; $bad++ }
+          foreach ($want in " 1. Python       $tick", " 2. Node.js      $tick", " 3. Git          $tick", " 7. Claude Code  $tick",
+                             " 4. GitHub       $cross not signed in", " 5. Supabase     $cross not signed in", " 6. Vercel       $cross not signed in") {
+            if ($lines -notcontains $want) { Write-Host "::error::Missing line in the result list: '$want'"; $bad++ }
+          }
+          if (($lines | Measure-Object -Property Length -Maximum).Maximum -gt 34) { Write-Host "::error::A result line is wider than 34 characters (it would not fit a phone screen)"; $bad++ }
+          if ((Get-Content script\vca-setup-status.txt -TotalCount 1) -ne 'finished') { Write-Host "::error::The status file does not say 'finished'"; $bad++ }
+          Write-Host ""
+          Get-Content script\vca-setup-details.txt -Encoding UTF8 | ForEach-Object { Write-Host $_ }
           exit $bad
 
       - name: Tools work in a brand-new window
@@ -334,12 +419,42 @@ jobs:
           }
           exit $bad
 
+      - name: Supabase and Vercel still work where PowerShell blocks scripts
+        shell: powershell
+        timeout-minutes: 5
+        run: |
+          # Student laptops, Dec 2026: "running scripts is disabled on this
+          # system" stopped supabase in PowerShell, because npm's starter is a
+          # script. Switch this account to that setting (Restricted), try the
+          # tools in a brand-new PowerShell, then put the setting back - the
+          # steps after this one are PowerShell scripts themselves.
+          $ErrorActionPreference = 'Continue'
+          $before = Get-ExecutionPolicy -Scope CurrentUser
+          $bad = 0
+          try {
+            Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy Restricted -Force -ErrorAction SilentlyContinue
+            $env:PSExecutionPolicyPreference = $null
+            $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+            $seen = "$('' | powershell.exe -NoProfile -NonInteractive -Command 'Get-ExecutionPolicy' 2>&1)"
+            Write-Host "A new PowerShell window now has the script setting: $seen"
+            if ($seen -ne 'Restricted') { Write-Host "::warning::Could not switch this machine to Restricted, so this check proves nothing here" }
+            foreach ($t in 'supabase', 'vercel.cmd', 'npm.cmd', 'npx.cmd', 'gh', 'git', 'node', 'python') {
+              $out = "$('' | powershell.exe -NoProfile -NonInteractive -Command "& $t --version 2>&1 | Select-Object -First 1" 2>&1 | Select-Object -First 1)"
+              Write-Host ('{0,-11} {1}' -f $t, $out)
+              if ($out -notmatch '\d+\.\d+') { Write-Host "::error::$t does not work where PowerShell blocks scripts"; $bad++ }
+            }
+          } finally {
+            Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy $before -Force -ErrorAction SilentlyContinue
+          }
+          exit $bad
+
       - name: Collect logs
         if: always()
         shell: powershell
         run: |
           New-Item -ItemType Directory -Force logs | Out-Null
           Copy-Item "$env:TEMP\fix-vibecode*.log" logs\ -ErrorAction SilentlyContinue
+          Copy-Item script\vca-setup-*.txt, script\vca-setup-admin-*.log logs\ -ErrorAction SilentlyContinue
 
       - uses: actions/upload-artifact@v7
         if: always()
@@ -395,6 +510,7 @@ jobs:
         run: |
           /bin/bash -n script/fix-vibecode-mac.sh
           /bin/bash -n script/run-fixer.command
+          /bin/bash -n script/claude-setup.command
           echo "No syntax errors."
 
       - name: Remove the cloud Mac's pre-installed tools (older-Mac jobs)
@@ -470,6 +586,19 @@ jobs:
             exit 1
           fi
           grep -q 'All tools are working' "$log" || { echo "::error::The fixer did not finish with 'All tools are working'"; exit 1; }
+
+      - name: The result list is there, and says nobody is signed in yet
+        run: |
+          # Nobody can sign in on a cloud Mac, so the three sign-in lines must
+          # say so and the tool lines must be ticked.
+          log=$(ls -t /tmp/fix-vibecode-*.log 2>/dev/null | head -n 1)
+          sed -n '/VCA SETUP RESULT/,/7\. Claude Code/p' "$log"
+          bad=0
+          for want in ' 1. Python       ✅' ' 2. Node.js      ✅' ' 3. Git          ✅' ' 7. Claude Code  ✅' \
+                      ' 4. GitHub       ❌ not signed in' ' 5. Supabase     ❌ not signed in' ' 6. Vercel       ❌ not signed in' ' Laptop: Mac'; do
+            grep -qF -- "$want" "$log" || { echo "::error::Missing line in the result list: '$want'"; bad=1; }
+          done
+          exit $bad
 
       - name: Apple's command line tools were installed without the pop-up
         if: matrix.clt

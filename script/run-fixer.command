@@ -26,7 +26,9 @@ cat <<BANNER
 
    This will install / verify all the workshop tools:
      Python 3.14, Node.js LTS, Git, GitHub CLI (gh),
-     Supabase CLI, Vercel CLI, and Claude Code.
+     Supabase CLI, Vercel CLI, and Claude Code,
+   then sign you in to GitHub, Supabase and Vercel
+   (three sign-ins, each opens your browser).
 
    It uses Homebrew (https://brew.sh) under the hood, and will
    install Homebrew first if you don't have it.
@@ -75,16 +77,11 @@ cat <<EOF
    Fixer exit code: $EXIT_CODE
  =================================================================
 
-   Check the table above for the per-tool result.
+   Look at the VCA SETUP RESULT list above.
+   Every line has a green tick? You are ready - nothing to send.
+   Any line has a red cross? Send a picture of the list to the
+   VCA team on WhatsApp, and we will help you.
 
-   If everything looks green, sign in to each service:
-       gh auth login
-       supabase login
-       vercel login
-
- =================================================================
-   RAISE YOUR HAND and wait for a workshop assistant to check
-   this screen with you BEFORE you close this window.
  =================================================================
 
 EOF

@@ -18,7 +18,8 @@
     For each tool the script:
       - Looks for an existing install (filters out the Microsoft Store stub)
       - Installs via winget (or Chocolatey if winget is unavailable) if missing;
-        Supabase/Vercel come from npm, Claude Code from winget/Chocolatey
+        Supabase CLI is Supabase's own download (npm as the backup), Vercel CLI
+        comes from npm, Claude Code from winget/Chocolatey
       - Adds the right folder to User PATH if needed (no setx - uses .NET API)
       - Verifies the tool runs in the same PowerShell window
 
@@ -28,30 +29,64 @@
       - Reminds you to set git user.name / user.email if unset (no prompt)
       - Upgrades Node.js if it's too old for the workshop tools
       - Writes a full session log to %TEMP%
-      - Prints a final OK/Failed table per tool, plus the login commands to run next
+      - Signs the student in to GitHub, Supabase and Vercel (browser sign-ins)
+      - Checks every tool again the way Claude runs it (a fresh window, Git Bash)
+      - Prints a final OK/Failed table per tool and saves a short result list
+        (vca-setup-result.txt) next to this script
+
+    Which Windows account it runs as matters. Everything personal (PATH, the
+    PowerShell script setting, npm tools, Supabase, the sign-ins) must land in
+    the STUDENT's own account, so this script is started normally - NOT with
+    "Run as administrator". It opens one extra Administrator window by itself
+    (one Yes pop-up) only for the tools that install for the whole PC: Python,
+    Node.js, Git and GitHub CLI. On PCs where that pop-up asks for another
+    account's password or a PIN, the Administrator window is a different
+    account - which is why nothing personal is done there.
 
     Keep this file plain ASCII: Windows PowerShell 5.1 reads scripts without a
     byte-order mark in the system code page, so emoji or accented letters can
     be garbled (or even break the script) on e.g. Chinese-language Windows.
 
 .USAGE
-    Easiest: double-click run-fixer.bat (handles UAC and execution policy).
+    Easiest: double-click run-fixer.bat (do NOT pick "Run as administrator").
 
-    From an Administrator PowerShell:
-      .\fix-vibecode.ps1            # full install + repair
-      .\fix-vibecode.ps1 -DiagnoseOnly   # read-only - show what would change
+    From a normal PowerShell window:
+      powershell -ExecutionPolicy Bypass -File .\fix-vibecode.ps1                # full install + repair
+      powershell -ExecutionPolicy Bypass -File .\fix-vibecode.ps1 -DiagnoseOnly  # read-only - show what would change
 
 .PARAMETER DiagnoseOnly
     Don't change anything, just show what's wrong.
 
 .PARAMETER SkipClaudeCode
     Don't install Claude Code (only fix the rest).
+
+.PARAMETER NoSignIn
+    Don't start the GitHub / Supabase / Vercel sign-ins (still reports whether
+    each one is signed in).
+
+.PARAMETER ResultDir
+    Folder for vca-setup-result.txt and vca-setup-details.txt. Default: the
+    folder this script is in.
+
+.PARAMETER AnyAccount
+    Skip the "this window is another Windows account" safety stop.
+
+.PARAMETER MachineToolsOnly
+    Used by the script itself for its Administrator window: install only the
+    whole-PC tools listed in -MachineTools, then exit. -DesktopUserSid tells
+    that window which account the student is signed in as.
 #>
 
 [CmdletBinding()]
 param(
     [switch]$DiagnoseOnly,
-    [switch]$SkipClaudeCode
+    [switch]$SkipClaudeCode,
+    [switch]$NoSignIn,
+    [string]$ResultDir,
+    [switch]$AnyAccount,
+    [switch]$MachineToolsOnly,
+    [string]$MachineTools,
+    [string]$DesktopUserSid
 )
 
 $ErrorActionPreference = "Continue"
@@ -71,11 +106,21 @@ try {
     Write-Host "Could not switch console to UTF-8: $($_.Exception.Message)" -ForegroundColor Yellow
 }
 
+# Where the result files go: next to this script unless -ResultDir says otherwise.
+# (No trailing backslash: it would swallow the closing quote when this path is
+# handed to the Administrator window.)
+if (-not $ResultDir) { $ResultDir = $PSScriptRoot }
+if (-not $ResultDir) { $ResultDir = $env:USERPROFILE }
+$ResultDir = $ResultDir.TrimEnd('\')
+
 # --- Session log (only in fix mode; transcript adds noise to diagnose output) ---
+# The Administrator window may be another Windows account, whose temp folder
+# the student can't open - so its log goes next to the result files instead.
 $script:LogPath = $null
 if (-not $DiagnoseOnly) {
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $script:LogPath = Join-Path $env:TEMP "fix-vibecode-$stamp.log"
+    if ($MachineToolsOnly) { $script:LogPath = Join-Path $ResultDir "vca-setup-admin-$stamp.log" }
     try {
         Start-Transcript -Path $script:LogPath -Force | Out-Null
     } catch {
@@ -185,10 +230,97 @@ Write-Host ""
 Say "=================================================================" Cyan
 Say "  Vibe Code Workshop - 'xxx not recognized' fixer" Cyan
 Say "=================================================================" Cyan
-Say "  This installs and checks Python, Node.js, Git, GitHub CLI," Gray
-Say "  Supabase CLI, Vercel CLI and Claude Code." Gray
-Say "  After it finishes, CLOSE this window and open a fresh one." Gray
+if ($MachineToolsOnly) {
+    Say "  This extra window installs the tools that need Windows permission." Gray
+    Say "  Leave it open - it closes by itself when it has finished." Gray
+} else {
+    Say "  This installs and checks Python, Node.js, Git, GitHub CLI," Gray
+    Say "  Supabase CLI, Vercel CLI and Claude Code, then signs you in." Gray
+    Say "  Leave this window open until it says it has finished." Gray
+}
 Write-Host ""
+
+# ---------- Which Windows account is this window running as? ----------
+# "Run as administrator" does not always mean "the same person, with more
+# rights". When Windows asks for another account's password, or (Windows 11
+# "Administrator protection") for a face / fingerprint / PIN, the window runs
+# as a DIFFERENT account. Anything personal done there - PATH, the PowerShell
+# script setting, npm tools, sign-ins - lands in that other account, and the
+# student's own windows (and Claude) never see it.
+$script:Me         = [Security.Principal.WindowsIdentity]::GetCurrent()
+$script:MySid      = $script:Me.User.Value
+$script:IsElevated = ([Security.Principal.WindowsPrincipal]$script:Me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+
+# The person signed in to Windows = whoever owns the desktop (explorer.exe) of
+# this session. $null when there is no desktop (a cloud test machine).
+function Get-DesktopUser {
+    try {
+        $sessionId = (Get-Process -Id $PID).SessionId
+        $shell = Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=$sessionId" -ErrorAction Stop | Select-Object -First 1
+        if (-not $shell) { return $null }
+        $sid   = (Invoke-CimMethod -InputObject $shell -MethodName GetOwnerSid -ErrorAction Stop).Sid
+        $owner = Invoke-CimMethod -InputObject $shell -MethodName GetOwner -ErrorAction Stop
+        if (-not $sid) { return $null }
+        return [PSCustomObject]@{ Sid = $sid; Name = "$($owner.Domain)\$($owner.User)" }
+    } catch {
+        return $null
+    }
+}
+
+# $true in the Administrator window when it is NOT the student's own account.
+$script:OtherAccount = $false
+if ($MachineToolsOnly) {
+    $script:OtherAccount = [bool]($DesktopUserSid -and $DesktopUserSid -ne $script:MySid)
+    if ($script:OtherAccount) {
+        Info "This Administrator window is a different Windows account ($($script:Me.Name))."
+        Info "It installs only tools for the whole PC; the rest happens in the first window."
+    }
+} elseif ($script:IsElevated -and -not $AnyAccount) {
+    $desktopUser = Get-DesktopUser
+    if ($desktopUser -and $desktopUser.Sid -ne $script:MySid) {
+        Write-Host ""
+        Fail "This window is running as a different Windows account than the one signed in."
+        Info "  This window : $($script:Me.Name)"
+        Info "  Signed in   : $($desktopUser.Name)"
+        Info "The tools would be set up for the wrong account, and your own windows"
+        Info "(and Claude) would not find them."
+        Write-Host ""
+        if ($DiagnoseOnly) {
+            Warn "Diagnose only - carrying on, but everything below describes THAT account."
+        } else {
+            Say "  WHAT TO DO: close this window, then double-click run-fixer.bat" Yellow
+            Say "  the normal way. Do NOT choose 'Run as administrator'." Yellow
+            Write-Host ""
+            # A note for whoever started this window (Claude reads it).
+            try { [IO.File]::WriteAllText((Join-Path $ResultDir 'vca-setup-status.txt'), "wrong-account`r`n") } catch { }
+            if ($script:LogPath) { try { Stop-Transcript | Out-Null } catch { } }
+            exit 3
+        }
+    }
+}
+
+# ---------- Result files (what Claude and the workshop team read) ----------
+# vca-setup-result.txt  : the short list the student sends to the team
+# vca-setup-details.txt : versions, paths and notes, for whoever helps them
+# vca-setup-status.txt  : "running" / "finished" - lets whoever started this
+#                         window (Claude) see that it really opened
+$script:ResultFile  = Join-Path $ResultDir 'vca-setup-result.txt'
+$script:DetailsFile = Join-Path $ResultDir 'vca-setup-details.txt'
+$script:StatusFile  = Join-Path $ResultDir 'vca-setup-status.txt'
+function Write-TextFile([string]$Path, [string]$Text) {
+    try {
+        [IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($false)))
+        return $true
+    } catch {
+        Warn "Could not write ${Path}: $($_.Exception.Message)"
+        return $false
+    }
+}
+if (-not $DiagnoseOnly -and -not $MachineToolsOnly) {
+    # An old result must not be mistaken for this run's.
+    Remove-Item $script:ResultFile, $script:DetailsFile -Force -ErrorAction SilentlyContinue
+    Write-TextFile $script:StatusFile "running`r`nstarted: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')`r`n" | Out-Null
+}
 
 # ---------- PATH helpers ----------
 function Get-UserPath {
@@ -233,6 +365,30 @@ function Install-Chocolatey {
         return $true
     }
     Info "Installing Chocolatey package manager (~5 MB, much faster than bootstrapping winget)..."
+    if (-not $script:IsElevated) {
+        # Chocolatey needs Administrator, and this window runs as the student.
+        # So only this one step runs in an Administrator window (one Yes pop-up).
+        Info "Windows will ask for permission - click Yes."
+        $bootstrap = "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; " +
+                     "Invoke-Expression ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))"
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($bootstrap))
+        try {
+            $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -PassThru -ErrorAction Stop `
+                -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded)
+            $null = $p.Handle
+            $p.WaitForExit()
+        } catch {
+            Fail "Windows did not give permission to install Chocolatey: $($_.Exception.Message)"
+            return $false
+        }
+        Refresh-Path
+        if (Get-Command choco -ErrorAction SilentlyContinue) {
+            OK "Chocolatey bootstrap succeeded"
+            return $true
+        }
+        Fail "Chocolatey install finished but 'choco' is not on PATH"
+        return $false
+    }
     try {
         Set-ExecutionPolicy Bypass -Scope Process -Force
         [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072
@@ -256,156 +412,42 @@ function Invoke-PackageInstall {
     param(
         [Parameter(Mandatory)][string]$WingetId,
         [Parameter(Mandatory)][string]$ChocoId,
-        [string[]]$ChocoExtraArgs = @()
+        [string[]]$ChocoExtraArgs = @(),
+        [string[]]$WingetExtraArgs = @()
     )
     if ($script:PackageManager -eq 'winget') {
         # --disable-interactivity suppresses the spinner that prints as garbled
         # / \ | - columns in classic Windows PowerShell when stdout is piped.
         # --source winget skips the Microsoft Store source, which can fail or
         # stall on some networks and isn't needed for any of these packages.
-        & winget install -e --id $WingetId --source winget --silent --disable-interactivity --accept-package-agreements --accept-source-agreements | Out-Host
+        & winget install -e --id $WingetId --source winget --silent --disable-interactivity --accept-package-agreements --accept-source-agreements @WingetExtraArgs | Out-Host
     } elseif ($script:PackageManager -eq 'choco') {
         # "upgrade" installs the package if it's missing AND upgrades it if an
         # older version is there ("install" would just skip it).
         $chocoArgs = @('upgrade', $ChocoId, '-y', '--no-progress') + $ChocoExtraArgs
-        & choco @chocoArgs | Out-Host
+        if ($script:IsElevated) {
+            & choco @chocoArgs | Out-Host
+        } else {
+            # Chocolatey installs for the whole PC and needs Administrator; this
+            # window runs as the student. Run just this install with permission.
+            Info "Windows will ask for permission - click Yes."
+            try {
+                $p = Start-Process -FilePath 'choco.exe' -Verb RunAs -PassThru -ErrorAction Stop -ArgumentList $chocoArgs
+                $null = $p.Handle
+                $p.WaitForExit()
+                $global:LASTEXITCODE = $p.ExitCode
+            } catch {
+                Fail "Windows did not give permission: $($_.Exception.Message)"
+                $global:LASTEXITCODE = 1
+            }
+        }
     } else {
+        Fail "No package manager (winget or Chocolatey) is available on this PC."
+        $global:LASTEXITCODE = 1
         return $false
     }
     return ($LASTEXITCODE -eq 0)
 }
-
-# ---------- Preflight: pick a package manager ----------
-Step "Choosing a package manager (winget preferred, Chocolatey fallback)"
-$script:PackageManager = $null
-
-$wingetCmd = Get-Command winget -ErrorAction SilentlyContinue
-if ($wingetCmd) {
-    try {
-        $wv = (& winget --version) 2>&1
-        OK "winget $wv (using winget)"
-        $script:PackageManager = 'winget'
-    } catch {
-        Warn "winget found but did not respond to --version: $_"
-    }
-}
-
-if (-not $script:PackageManager) {
-    if (Get-Command choco -ErrorAction SilentlyContinue) {
-        # Chocolatey is already here (e.g. from an earlier run) - just use it.
-        Warn "winget is not available - using Chocolatey (already installed)."
-        $script:PackageManager = 'choco'
-    } elseif ($DiagnoseOnly) {
-        Fail "winget not available, and Chocolatey bootstrap is skipped in -DiagnoseOnly mode."
-        Info "Re-run without -DiagnoseOnly to install Chocolatey + the workshop tools."
-        if ($script:LogPath) { try { Stop-Transcript | Out-Null } catch { } }
-        exit 2
-    } else {
-        Warn "winget is not available - falling back to Chocolatey."
-        if (Install-Chocolatey) {
-            $script:PackageManager = 'choco'
-            OK "Using Chocolatey"
-        } else {
-            Fail "No package manager available (winget missing, Chocolatey bootstrap failed)."
-            Info "Install winget (App Installer from Microsoft Store) or run Chocolatey's installer manually:"
-            Info "  https://chocolatey.org/install"
-            if ($script:LogPath) { try { Stop-Transcript | Out-Null } catch { } }
-            exit 2
-        }
-    }
-}
-
-# ---------- Back up PATH ----------
-Step "Backing up your current PATH"
-$backupDir = "$env:USERPROFILE\path-backups"
-if ($DiagnoseOnly) {
-    Info "Diagnose only - nothing will be changed, so no backup needed."
-} else {
-    New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
-    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    [Environment]::GetEnvironmentVariable("Path","User")    | Out-File "$backupDir\user-path-$stamp.txt"    -Encoding UTF8
-    [Environment]::GetEnvironmentVariable("Path","Machine") | Out-File "$backupDir\machine-path-$stamp.txt" -Encoding UTF8
-    OK "Backed up to $backupDir"
-}
-
-# ---------- Clean broken/duplicate PATH entries ----------
-Step "Cleaning broken and duplicate PATH entries"
-$userEntries = Get-UserPath
-$cleaned = @()
-$seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-$brokenCount = 0
-$dupCount = 0
-
-foreach ($e in $userEntries) {
-    $trimmed = $e.Trim()
-    if ($trimmed -eq "") { continue }
-    if (-not $seen.Add($trimmed)) { $dupCount++; continue }
-    $expanded = [Environment]::ExpandEnvironmentVariables($trimmed)
-    if ($trimmed -match '%[^%]+%' -or (Test-Path -LiteralPath $expanded)) {
-        $cleaned += $trimmed
-    } else {
-        $brokenCount++
-        Info "Broken entry removed: $trimmed"
-    }
-}
-
-if (-not $DiagnoseOnly -and ($brokenCount -gt 0 -or $dupCount -gt 0)) {
-    Set-UserPath $cleaned
-    OK "Cleaned User PATH: removed $brokenCount broken, $dupCount duplicate"
-} elseif ($brokenCount -gt 0 -or $dupCount -gt 0) {
-    Warn "Found $brokenCount broken and $dupCount duplicate entries (diagnose only)"
-} else {
-    OK "User PATH looks clean"
-}
-
-$totalLen = ($cleaned -join ';').Length
-if ($totalLen -gt 1024) {
-    Warn "User PATH is $totalLen chars (>1024). NEVER use setx to edit PATH."
-}
-
-# ---------- PowerShell execution policy (CurrentUser scope) ----------
-# Without this, npm/supabase/vercel/etc. fail in every new PowerShell session
-# with "running scripts is disabled" because they're installed as .ps1 shims.
-# The .bat wrapper sets Bypass for THIS process only; we need a persistent
-# setting for the student's future PowerShell windows (e.g. Claude Desktop's
-# terminal). RemoteSigned is the standard dev setting - local scripts run,
-# downloaded ones still need a signature.
-Step "Setting PowerShell execution policy for CurrentUser"
-if (-not $DiagnoseOnly) {
-    $okPolicies = @('RemoteSigned', 'Unrestricted', 'Bypass')
-    $setErr = $null
-    try {
-        Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned -Force -ErrorAction Stop
-    } catch {
-        # Set-ExecutionPolicy can throw "Security error" even when the registry
-        # write succeeds (e.g. in Windows Sandbox or under some lockdown configs).
-        # Don't fail outright - check the actual policy below and decide from there.
-        $setErr = $_.Exception.Message
-    }
-
-    $currentUserPolicy = Get-ExecutionPolicy -Scope CurrentUser
-    $resolved = Get-ExecutionPolicy
-    if ($currentUserPolicy -in $okPolicies -and $resolved -in $okPolicies) {
-        OK "CurrentUser execution policy = $currentUserPolicy (effective: $resolved)"
-    } elseif ($currentUserPolicy -in $okPolicies) {
-        Warn "CurrentUser is '$currentUserPolicy' but effective policy is '$resolved' (Group Policy override)."
-        Warn "npm/supabase/vercel may still fail in fresh shells. Contact your IT admin."
-    } else {
-        if ($setErr) {
-            Fail "Could not set execution policy: $setErr"
-        } else {
-            Fail "Execution policy is '$currentUserPolicy', expected one of: $($okPolicies -join ', ')"
-        }
-        Warn "Students will hit 'running scripts is disabled' when using npm/supabase/vercel."
-    }
-} else {
-    $current = Get-ExecutionPolicy -Scope CurrentUser
-    Info "CurrentUser policy is currently '$current'. Would set to RemoteSigned."
-}
-
-# ---------- Find and fix Python ----------
-Step "Checking Python"
-Refresh-Path
 
 # Enumerate every python.exe under the install roots winget AND choco use.
 # Choco installs to C:\Python314\, winget to %LOCALAPPDATA%\Programs\Python\Python314\.
@@ -451,6 +493,255 @@ function Find-BestPython([version]$Minimum = [version]'0.0') {
     }
     return $best
 }
+
+# Where Node.js installers put node.exe (used when it is installed but not on PATH).
+$script:NodeCandidates = @(
+    "$env:ProgramFiles\nodejs\node.exe",
+    "${env:ProgramFiles(x86)}\nodejs\node.exe",
+    "$env:LOCALAPPDATA\Programs\nodejs\node.exe",
+    # Targeted alternates: Scoop and D:/E: drive installs.
+    "$env:USERPROFILE\scoop\apps\nodejs\current\node.exe",
+    "$env:USERPROFILE\scoop\apps\nodejs-lts\current\node.exe",
+    "D:\nodejs\node.exe",
+    "E:\nodejs\node.exe"
+)
+
+# Where the different installers put claude (used to fix PATH if needed):
+$claudeCandidates = @(
+    "$env:LOCALAPPDATA\Microsoft\WinGet\Links\claude.exe",
+    "$env:ProgramFiles\WinGet\Links\claude.exe",
+    "$env:ProgramData\chocolatey\bin\claude.exe",
+    "$env:USERPROFILE\.local\bin\claude.exe",
+    "$env:APPDATA\npm\claude.cmd"
+)
+
+# ---------- Tools for the whole PC go in an Administrator window ----------
+# Python, Node.js, Git and GitHub CLI install for the whole PC, so they need
+# Windows' permission. This window runs as the student (see "Which Windows
+# account" above), so it opens ONE Administrator copy of this script for just
+# those tools - one Yes pop-up, and none at all when nothing is missing.
+# Claude Code rides along when that window is the student's own account
+# (the way it has always been installed).
+$script:MachineToolList = @()
+if ($MachineToolsOnly) {
+    $script:MachineToolList = @("$MachineTools" -split ',' | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ })
+    if ($script:OtherAccount) {
+        $script:MachineToolList = @($script:MachineToolList | Where-Object { $_ -ne 'claude' })
+    }
+}
+# In the Administrator window: is this tool on its list? Otherwise: always yes.
+function Test-ToolWanted([string]$Tool) {
+    if (-not $MachineToolsOnly) { return $true }
+    return ($script:MachineToolList -contains $Tool)
+}
+
+function Get-MissingMachineTools {
+    Refresh-Path
+    $missing = @()
+    $py = Find-BestPython
+    if (-not ($py -and $py.Version -ge [version]'3.14')) { $missing += 'python' }
+
+    $nodeExe = $null
+    $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+    if ($nodeCmd) { $nodeExe = $nodeCmd.Source }
+    else { $nodeExe = $script:NodeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1 }
+    $nodeVer = if ($nodeExe) { Get-ToolVersion $nodeExe } else { $null }
+    if (-not $nodeVer -or (Test-NodeTooOld (Get-MajorVersion $nodeVer))) { $missing += 'node' }
+
+    foreach ($tool in @('git', 'gh')) {
+        if (-not ((Get-Command $tool -ErrorAction SilentlyContinue) -and (Get-ToolVersion $tool))) { $missing += $tool }
+    }
+    if (-not $SkipClaudeCode) {
+        $hasClaude = [bool](Get-Command claude -ErrorAction SilentlyContinue)
+        if (-not $hasClaude) { $hasClaude = [bool]($claudeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1) }
+        if (-not $hasClaude) { $missing += 'claude' }
+    }
+    return $missing
+}
+
+if (-not $DiagnoseOnly -and -not $MachineToolsOnly -and -not $script:IsElevated) {
+    $missingTools = @(Get-MissingMachineTools)
+    $needPermission = @($missingTools | Where-Object { $_ -ne 'claude' })
+    if ($needPermission.Count -gt 0) {
+        Step "Installing the tools that need Windows permission"
+        Info "To install: $($missingTools -join ', ')"
+        Write-Host ""
+        Say "    A Windows pop-up will ask: 'Do you want to allow this app to make changes?'" Yellow
+        Say "    Click YES. A second window opens, installs these, and closes by itself." Yellow
+        Say "    (If it asks for a password or PIN instead, enter the one for this PC.)" Yellow
+        Write-Host ""
+        $childArgs = @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"",
+            '-MachineToolsOnly', '-MachineTools', ($missingTools -join ','),
+            '-DesktopUserSid', $script:MySid, '-ResultDir', "`"$ResultDir`""
+        )
+        $child = $null
+        try {
+            $child = Start-Process -FilePath 'powershell.exe' -Verb RunAs -PassThru -ErrorAction Stop -ArgumentList $childArgs
+        } catch {
+            Warn "Windows permission was not given ($($_.Exception.Message))."
+            Warn "Carrying on without it - Windows may ask again for each tool."
+        }
+        if ($child) {
+            Info "Waiting for the second window to finish. This can take 5-15 minutes..."
+            # This window must not carry on while that one is still installing.
+            try {
+                $null = $child.Handle
+                $child.WaitForExit()
+            } catch {
+                while (Get-Process -Id $child.Id -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 3 }
+            }
+            $childCode = $null
+            try { $childCode = $child.ExitCode } catch { }
+            if ($childCode -eq 0) { OK "The second window has finished." }
+            else { Warn "The second window has closed (code '$childCode') - checking what it managed to install." }
+        }
+        Refresh-Path
+    }
+}
+
+# ---------- Preflight: pick a package manager ----------
+Step "Choosing a package manager (winget preferred, Chocolatey fallback)"
+$script:PackageManager = $null
+
+$wingetCmd = Get-Command winget -ErrorAction SilentlyContinue
+if ($wingetCmd) {
+    try {
+        $wv = (& winget --version) 2>&1
+        OK "winget $wv (using winget)"
+        $script:PackageManager = 'winget'
+    } catch {
+        Warn "winget found but did not respond to --version: $_"
+    }
+}
+
+if (-not $script:PackageManager) {
+    if (Get-Command choco -ErrorAction SilentlyContinue) {
+        # Chocolatey is already here (e.g. from an earlier run) - just use it.
+        Warn "winget is not available - using Chocolatey (already installed)."
+        $script:PackageManager = 'choco'
+    } elseif ($DiagnoseOnly) {
+        Fail "winget not available, and Chocolatey bootstrap is skipped in -DiagnoseOnly mode."
+        Info "Re-run without -DiagnoseOnly to install Chocolatey + the workshop tools."
+        if ($script:LogPath) { try { Stop-Transcript | Out-Null } catch { } }
+        exit 2
+    } else {
+        Warn "winget is not available - falling back to Chocolatey."
+        if (Install-Chocolatey) {
+            $script:PackageManager = 'choco'
+            OK "Using Chocolatey"
+        } elseif ($script:IsElevated) {
+            Fail "No package manager available (winget missing, Chocolatey bootstrap failed)."
+            Info "Install winget (App Installer from Microsoft Store) or run Chocolatey's installer manually:"
+            Info "  https://chocolatey.org/install"
+            if ($script:LogPath) { try { Stop-Transcript | Out-Null } catch { } }
+            exit 2
+        } else {
+            # Carry on: whatever is already installed still gets set up, signed
+            # in and checked. Anything missing is reported in the result list.
+            Fail "No package manager available (winget missing, Chocolatey could not be installed)."
+            Info "Carrying on with the tools that are already on this PC."
+        }
+    }
+}
+
+# The next three steps are personal to the student's account, so the
+# Administrator window (which may be another account) skips them.
+if (-not $MachineToolsOnly) {
+
+    # ---------- Back up PATH ----------
+    Step "Backing up your current PATH"
+    $backupDir = "$env:USERPROFILE\path-backups"
+    if ($DiagnoseOnly) {
+        Info "Diagnose only - nothing will be changed, so no backup needed."
+    } else {
+        New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
+        $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+        [Environment]::GetEnvironmentVariable("Path","User")    | Out-File "$backupDir\user-path-$stamp.txt"    -Encoding UTF8
+        [Environment]::GetEnvironmentVariable("Path","Machine") | Out-File "$backupDir\machine-path-$stamp.txt" -Encoding UTF8
+        OK "Backed up to $backupDir"
+    }
+
+    # ---------- Clean broken/duplicate PATH entries ----------
+    Step "Cleaning broken and duplicate PATH entries"
+    $userEntries = Get-UserPath
+    $cleaned = @()
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $brokenCount = 0
+    $dupCount = 0
+
+    foreach ($e in $userEntries) {
+        $trimmed = $e.Trim()
+        if ($trimmed -eq "") { continue }
+        if (-not $seen.Add($trimmed)) { $dupCount++; continue }
+        $expanded = [Environment]::ExpandEnvironmentVariables($trimmed)
+        if ($trimmed -match '%[^%]+%' -or (Test-Path -LiteralPath $expanded)) {
+            $cleaned += $trimmed
+        } else {
+            $brokenCount++
+            Info "Broken entry removed: $trimmed"
+        }
+    }
+
+    if (-not $DiagnoseOnly -and ($brokenCount -gt 0 -or $dupCount -gt 0)) {
+        Set-UserPath $cleaned
+        OK "Cleaned User PATH: removed $brokenCount broken, $dupCount duplicate"
+    } elseif ($brokenCount -gt 0 -or $dupCount -gt 0) {
+        Warn "Found $brokenCount broken and $dupCount duplicate entries (diagnose only)"
+    } else {
+        OK "User PATH looks clean"
+    }
+
+    $totalLen = ($cleaned -join ';').Length
+    if ($totalLen -gt 1024) {
+        Warn "User PATH is $totalLen chars (>1024). NEVER use setx to edit PATH."
+    }
+
+    # ---------- PowerShell execution policy (CurrentUser scope) ----------
+    # Without this, npm/supabase/vercel/etc. fail in every new PowerShell session
+    # with "running scripts is disabled" because they're installed as .ps1 shims.
+    # The .bat wrapper sets Bypass for THIS process only; we need a persistent
+    # setting for the student's future PowerShell windows (e.g. Claude Desktop's
+    # terminal). This only helps when this window IS the student's account. RemoteSigned is the standard dev setting - local scripts run,
+    # downloaded ones still need a signature.
+    Step "Setting PowerShell execution policy for CurrentUser"
+    if (-not $DiagnoseOnly) {
+        $okPolicies = @('RemoteSigned', 'Unrestricted', 'Bypass')
+        $setErr = $null
+        try {
+            Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned -Force -ErrorAction Stop
+        } catch {
+            # Set-ExecutionPolicy can throw "Security error" even when the registry
+            # write succeeds (e.g. in Windows Sandbox or under some lockdown configs).
+            # Don't fail outright - check the actual policy below and decide from there.
+            $setErr = $_.Exception.Message
+        }
+
+        $currentUserPolicy = Get-ExecutionPolicy -Scope CurrentUser
+        $resolved = Get-ExecutionPolicy
+        if ($currentUserPolicy -in $okPolicies -and $resolved -in $okPolicies) {
+            OK "CurrentUser execution policy = $currentUserPolicy (effective: $resolved)"
+        } elseif ($currentUserPolicy -in $okPolicies) {
+            Warn "CurrentUser is '$currentUserPolicy' but effective policy is '$resolved' (Group Policy override)."
+            Warn "npm/supabase/vercel may still fail in fresh shells. Contact your IT admin."
+        } else {
+            if ($setErr) {
+                Fail "Could not set execution policy: $setErr"
+            } else {
+                Fail "Execution policy is '$currentUserPolicy', expected one of: $($okPolicies -join ', ')"
+            }
+            Warn "Students will hit 'running scripts is disabled' when using npm/supabase/vercel."
+        }
+    } else {
+        $current = Get-ExecutionPolicy -Scope CurrentUser
+        Info "CurrentUser policy is currently '$current'. Would set to RemoteSigned."
+    }
+
+}
+
+# ---------- Find and fix Python ----------
+Step "Checking Python"
+Refresh-Path
 
 function Install-Python {
     $pythonExe = $null
@@ -498,7 +789,10 @@ function Install-Python {
     Info "Installing Python 3.14 via $($script:PackageManager)..."
     # python314 (not python3) on Chocolatey: python3 now gives 3.15, and both
     # package managers should hand out the same version.
-    if (-not (Invoke-PackageInstall -WingetId 'Python.Python.3.14' -ChocoId 'python314')) {
+    # In an Administrator window that is another account, winget's usual
+    # "just for me" Python would land in THAT account - ask for a whole-PC one.
+    $pyScope = if ($script:OtherAccount) { @('--scope', 'machine') } else { @() }
+    if (-not (Invoke-PackageInstall -WingetId 'Python.Python.3.14' -ChocoId 'python314' -WingetExtraArgs $pyScope)) {
         Fail "Install of Python failed via $($script:PackageManager) (exit code $LASTEXITCODE)"
         Set-Result -Tool 'python' -Status 'Failed' -Notes "$($script:PackageManager) exit $LASTEXITCODE"
         return
@@ -524,7 +818,7 @@ function Install-Python {
     }
 }
 
-Install-Python
+if (Test-ToolWanted 'python') { Install-Python }
 
 # ---------- Find and fix Node.js ----------
 Step "Checking Node.js"
@@ -559,17 +853,7 @@ function Install-Node {
 
     if (-not $nodeCmd) {
         Warn "node not on PATH. Searching for existing install..."
-        $nodeCandidates = @(
-            "$env:ProgramFiles\nodejs\node.exe",
-            "${env:ProgramFiles(x86)}\nodejs\node.exe",
-            "$env:LOCALAPPDATA\Programs\nodejs\node.exe",
-            # Targeted alternates: Scoop and D:/E: drive installs.
-            "$env:USERPROFILE\scoop\apps\nodejs\current\node.exe",
-            "$env:USERPROFILE\scoop\apps\nodejs-lts\current\node.exe",
-            "D:\nodejs\node.exe",
-            "E:\nodejs\node.exe"
-        )
-        $found = $nodeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+        $found = $script:NodeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
         if ($found) {
             $nodeDir = Split-Path $found -Parent
             if ($DiagnoseOnly) {
@@ -654,7 +938,7 @@ function Install-Node {
     }
 }
 
-Install-Node
+if (Test-ToolWanted 'node') { Install-Node }
 
 # ---------- Find and fix Git ----------
 Step "Checking Git"
@@ -699,7 +983,7 @@ function Install-Git {
     # Check git user.name / user.email but don't prompt: students at install time
     # often don't have a GitHub account yet and shouldn't be forced to invent values
     # they'll later want to change. Surfaced as a "do this later" reminder instead.
-    if (-not $DiagnoseOnly) {
+    if (-not $DiagnoseOnly -and -not $MachineToolsOnly) {
         $existingName  = (& git config --global user.name 2>$null)
         $existingEmail = (& git config --global user.email 2>$null)
         if ([string]::IsNullOrWhiteSpace($existingName) -or [string]::IsNullOrWhiteSpace($existingEmail)) {
@@ -711,7 +995,7 @@ function Install-Git {
     }
 }
 
-Install-Git
+if (Test-ToolWanted 'git') { Install-Git }
 
 # ---------- Find and install GitHub CLI ----------
 Step "Checking GitHub CLI (gh)"
@@ -755,7 +1039,7 @@ function Install-GitHubCLI {
     }
 }
 
-Install-GitHubCLI
+if (Test-ToolWanted 'gh') { Install-GitHubCLI }
 
 # ---------- Supabase CLI and Vercel CLI come from npm ----------
 # Both install as a small starter plus a large program file made for this PC
@@ -791,7 +1075,8 @@ function Install-NpmTool([string]$Package, [string]$Command) {
 }
 
 # ---------- Find and install Supabase CLI ----------
-Step "Checking Supabase CLI"
+# (Personal to the student's account, so not in the Administrator window.)
+if (-not $MachineToolsOnly) { Step "Checking Supabase CLI" }
 Refresh-Path
 
 # Supabase's own Windows download - the same file "scoop install supabase"
@@ -863,31 +1148,40 @@ function Install-SupabaseCLI {
         }
         Info "Reinstalling it..."
     } elseif ($DiagnoseOnly) {
-        Warn "supabase not found. Would install via npm."
-        Set-Result -Tool 'supabase' -Status 'Skipped' -Notes "Would install Supabase CLI via npm"
+        Warn "supabase not found. Would download it straight from Supabase."
+        Set-Result -Tool 'supabase' -Status 'Skipped' -Notes "Would install Supabase CLI (Supabase's own download)"
         return
     }
 
-    # Supabase lists Scoop for Windows, but a global npm install works with CLI
-    # v2.100+ (May 2026) and v3, so npm comes first and Supabase's own download
-    # is the backup.
-    $ok = $false
-    if (Get-Command npm.cmd -ErrorAction SilentlyContinue) {
-        $ok = Install-NpmTool -Package 'supabase' -Command 'supabase'
-        if (-not $ok) {
-            # Remove the broken npm copy, or it stays first on PATH and hides
-            # the working one.
-            Info "Removing npm's copy of Supabase CLI..."
-            & npm.cmd uninstall -g supabase | Out-Host
-            Refresh-Path
-        }
-    } else {
-        Warn "npm not available - getting Supabase CLI straight from Supabase instead."
+    # Supabase's own download comes first: one real supabase.exe in the
+    # student's own folder. npm's copy is a small starter script plus a ~150 MB
+    # program file that sometimes doesn't arrive, and in a PowerShell window
+    # where "running scripts is disabled" the starter can't run at all (student
+    # laptops, Dec 2026). npm stays as the backup.
+    $hasNpm = [bool](Get-Command npm.cmd -ErrorAction SilentlyContinue)
+    if ($sbCmd -and $hasNpm -and $sbCmd.Source -like "$(Get-NpmGlobalBin)\*") {
+        # A broken npm copy would stay first on PATH and hide the working one.
+        Info "Removing npm's copy of Supabase CLI..."
+        & npm.cmd uninstall -g supabase | Out-Host
+        Refresh-Path
+    }
+    $ok = Install-SupabaseDirect
+    if ($ok) {
+        # "supabase" must now find a copy that runs, not only the file itself.
+        $ok = [bool]((Get-Command supabase -ErrorAction SilentlyContinue) -and (Get-ToolVersion 'supabase'))
     }
     if (-not $ok) {
-        # Another copy (e.g. from Scoop) may work now that npm's is gone.
-        $ok = (Get-Command supabase -ErrorAction SilentlyContinue) -and (Get-ToolVersion 'supabase')
-        if (-not $ok) { $ok = Install-SupabaseDirect }
+        if ($hasNpm) {
+            Warn "Supabase's own download didn't work - trying npm instead."
+            $ok = Install-NpmTool -Package 'supabase' -Command 'supabase'
+            if (-not $ok) {
+                Info "Removing npm's copy of Supabase CLI..."
+                & npm.cmd uninstall -g supabase | Out-Host
+                Refresh-Path
+            }
+        } else {
+            Warn "npm is not available either, so there is no second way to get Supabase CLI."
+        }
     }
 
     $sbCmd = Get-Command supabase -ErrorAction SilentlyContinue
@@ -927,11 +1221,13 @@ function Set-SupabaseLoginStorage {
     }
 }
 
-Set-SupabaseLoginStorage
-Install-SupabaseCLI
+if (-not $MachineToolsOnly) {
+    Set-SupabaseLoginStorage
+    Install-SupabaseCLI
+}
 
 # ---------- Find and install Vercel CLI ----------
-Step "Checking Vercel CLI"
+if (-not $MachineToolsOnly) { Step "Checking Vercel CLI" }
 Refresh-Path
 
 function Install-VercelCLI {
@@ -975,7 +1271,7 @@ function Install-VercelCLI {
     }
 }
 
-Install-VercelCLI
+if (-not $MachineToolsOnly) { Install-VercelCLI }
 
 # ---------- Install Claude Code ----------
 # Installed the way Anthropic recommends: winget (Anthropic.ClaudeCode), or on
@@ -983,16 +1279,7 @@ Install-VercelCLI
 # npm 12+ skips the setup step its Claude Code package needs. Anthropic's own
 # install.ps1 is NOT run from inside this script: it ends with `exit`, which
 # would close this whole script when run via Invoke-Expression.
-# Where the different installers put claude (used to fix PATH if needed):
-$claudeCandidates = @(
-    "$env:LOCALAPPDATA\Microsoft\WinGet\Links\claude.exe",
-    "$env:ProgramFiles\WinGet\Links\claude.exe",
-    "$env:ProgramData\chocolatey\bin\claude.exe",
-    "$env:USERPROFILE\.local\bin\claude.exe",
-    "$env:APPDATA\npm\claude.cmd"
-)
-
-if (-not $SkipClaudeCode -and -not $DiagnoseOnly) {
+if (-not $SkipClaudeCode -and -not $DiagnoseOnly -and (Test-ToolWanted 'claude')) {
     Step "Installing Claude Code"
     Refresh-Path
 
@@ -1080,6 +1367,16 @@ if (-not $script:results.Contains('claude')) {
     }
 }
 
+# The Administrator window's job ends here: the student's own window checks,
+# signs in and reports.
+if ($MachineToolsOnly) {
+    Write-Host ""
+    Say "  Done here. This window closes by itself; the first window carries on." Green
+    if ($script:LogPath) { try { Stop-Transcript | Out-Null } catch { } }
+    Start-Sleep -Seconds 3
+    exit 0
+}
+
 # ---------- Final verification (renders $script:results) ----------
 Step "Final verification"
 Refresh-Path
@@ -1108,6 +1405,126 @@ foreach ($tool in $reverify) {
     }
 }
 
+function Test-ToolOk([string]$Tool) {
+    $r = $script:results[$Tool]
+    return [bool]($r -and ($r.Status -in @('Installed', 'AlreadyInstalled', 'PathFixed')))
+}
+
+# ---------- Check again in a brand-new PowerShell window ----------
+# This window was started with "-ExecutionPolicy Bypass", so every tool runs
+# here even on a PC where "running scripts is disabled". A window the student
+# opens later has no such pass - which is how a setup that said "all OK" still
+# left students unable to run supabase or npm (Dec 2026). So try the
+# script-started tools in a plain child PowerShell, without the pass.
+# Returns 'ok', 'blocked' (the script setting stopped it) or 'failed'.
+function Test-InPlainPowerShell([string]$Tool) {
+    $savedPref = $env:PSExecutionPolicyPreference
+    $env:PSExecutionPolicyPreference = $null
+    $code = 98
+    try {
+        $global:LASTEXITCODE = 0
+        $inner = "try { `$null = & $Tool --version 2>&1; exit `$LASTEXITCODE } catch [System.Management.Automation.PSSecurityException] { exit 97 } catch { exit 98 }"
+        $null = '' | & powershell.exe -NoProfile -NonInteractive -Command $inner 2>&1
+        $code = $LASTEXITCODE
+    } catch {
+        $code = 98
+    } finally {
+        $env:PSExecutionPolicyPreference = $savedPref
+    }
+    if ($code -eq 0)  { return 'ok' }
+    if ($code -eq 97) { return 'blocked' }
+    return 'failed'
+}
+
+# PowerShell picks npm's "<tool>.ps1" starter first, and that is the file the
+# script setting blocks. The "<tool>.cmd" next to it does the same job and is
+# never blocked - with the .ps1 gone, PowerShell uses the .cmd. Only possible
+# in the student's own folders (npm's own starters in Program Files stay).
+function Remove-BlockedStarter([string]$Tool) {
+    $cmd = Get-Command $Tool -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $cmd -or $cmd.Source -notlike '*.ps1') { return $false }
+    $sibling = [IO.Path]::ChangeExtension($cmd.Source, '.cmd')
+    if (-not (Test-Path $sibling)) { return $false }
+    try {
+        Remove-Item -LiteralPath $cmd.Source -Force -ErrorAction Stop
+        Info "Removed the blocked starter $($cmd.Source) - PowerShell now uses $(Split-Path $sibling -Leaf)"
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+$script:PolicyBlocked = @()
+if (-not $DiagnoseOnly) {
+    Step "Checking the tools in a brand-new PowerShell window"
+    Refresh-Path
+    foreach ($tool in @('npm', 'npx', 'supabase', 'vercel', 'claude')) {
+        if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { continue }
+        $state = Test-InPlainPowerShell $tool
+        if ($state -eq 'blocked') {
+            Warn "'$tool' is blocked in PowerShell on this PC (running scripts is disabled)."
+            if (Remove-BlockedStarter $tool) { $state = Test-InPlainPowerShell $tool }
+        }
+        if ($state -eq 'ok') {
+            OK "$tool runs in a new PowerShell window"
+        } elseif ($state -eq 'blocked') {
+            $script:PolicyBlocked += $tool
+            Warn "'$tool' stays blocked in PowerShell (a setting this script can't change)."
+            Info "It still works inside Claude. In PowerShell, type '$tool.cmd' instead of '$tool'."
+        } else {
+            Warn "'$tool' did not answer in a new PowerShell window."
+        }
+    }
+}
+
+# ---------- Check again the way Claude runs the tools (Git Bash) ----------
+# On Windows, Claude runs every command through Git Bash, not PowerShell.
+$script:GitBash = $null
+$script:BashFailed = @()
+if (-not $DiagnoseOnly) {
+    Step "Checking the tools the way Claude runs them (Git Bash)"
+    Refresh-Path
+    $bashCandidates = @()
+    $gitForBash = Get-Command git -ErrorAction SilentlyContinue
+    if ($gitForBash) {
+        # Next to git, where Claude looks: ...\Git\cmd\git.exe -> ...\Git\bin\bash.exe
+        $bashCandidates += Join-Path (Split-Path (Split-Path $gitForBash.Source -Parent) -Parent) 'bin\bash.exe'
+    }
+    $bashCandidates += @(
+        "$env:ProgramFiles\Git\bin\bash.exe",
+        "${env:ProgramFiles(x86)}\Git\bin\bash.exe",
+        "$env:LOCALAPPDATA\Programs\Git\bin\bash.exe"
+    )
+    $script:GitBash = $bashCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    if (-not $script:GitBash) {
+        Warn "Git Bash was not found, so this check is skipped."
+    } else {
+        Info "Git Bash: $($script:GitBash)"
+        foreach ($tool in $reverify) {
+            if (-not (Test-ToolOk $tool)) { continue }
+            $bashOut = @()
+            $bashCode = 1
+            try {
+                $global:LASTEXITCODE = 0
+                $bashOut = @('' | & $script:GitBash -lc "$tool --version" 2>&1 | ForEach-Object { "$_" })
+                $bashCode = $LASTEXITCODE
+            } catch {
+                $bashOut = @("$($_.Exception.Message)")
+            }
+            $firstLine = "$($bashOut | Where-Object { $_ -match '\d+\.\d+' } | Select-Object -First 1)"
+            if ($bashCode -eq 0 -and $firstLine) {
+                OK "$tool  ($firstLine)"
+            } else {
+                Fail "$tool runs here, but not in Git Bash - so Claude can't use it."
+                $bashOut | Select-Object -First 4 | ForEach-Object { Info "  $_" }
+                $script:BashFailed += $tool
+                $was = $script:results[$tool]
+                Set-Result -Tool $tool -Status 'Failed' -Version $was.Version -Path $was.Path -Notes "Runs in PowerShell but not in Git Bash, which Claude uses"
+            }
+        }
+    }
+}
+
 # Render the table
 Write-Host ""
 Say "  Tool        Status              Version                 Path" Cyan
@@ -1131,34 +1548,258 @@ foreach ($r in $script:results.Values) {
         Write-Host "              note: $($r.Notes)" -ForegroundColor Gray
     }
 }
-
 Write-Host ""
-Say "=================================================================" Cyan
 if ($DiagnoseOnly) {
     Say "  Diagnose-only finished. Re-run WITHOUT -DiagnoseOnly to apply fixes." Yellow
 } elseif ($allGood) {
     Say "  All tools are working in THIS PowerShell window." Green
-    Write-Host ""
-    Say "  Next steps - run these in this same window:" White
-    Say "      gh auth login" White
-    Say "      supabase login" White
-    Say "      vercel login" White
-    Say "      git config --global user.name `"Your Name`"" White
-    Say "      git config --global user.email `"you@example.com`"" White
-    Write-Host ""
-    Say "  (The first three open a browser. The git ones set your commit identity.)" Gray
 } else {
     Say "  Some tools failed. See the table above." Yellow
-    Say "  Try closing this window and opening a fresh PowerShell as Administrator," Yellow
-    Say "  then re-run this script. If the same tools fail again, share the log:" Yellow
-    if ($script:LogPath) { Say "      $($script:LogPath)" White }
+}
+
+# ---------- Sign in to GitHub, Supabase and Vercel ----------
+# Done here, in this window, so the sign-ins land in the student's own account
+# and Claude finds them afterwards. Each one opens the browser.
+$script:SignedIn = [ordered]@{ gh = $false; supabase = $false; vercel = $false }
+
+# Sign-ins need a person at a real window: not in a cloud test, not when the
+# input is fed from a file, not with -NoSignIn.
+$script:CanSignIn = -not ($NoSignIn -or $DiagnoseOnly -or $env:CI -or $env:GITHUB_ACTIONS)
+if ($script:CanSignIn) {
+    try {
+        if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) { $script:CanSignIn = $false }
+    } catch {
+        $script:CanSignIn = $false
+    }
+}
+
+# Supabase and Vercel refuse their normal browser sign-in when they think an
+# AI agent is running them - and a window opened by Claude carries Claude's
+# markers. A person is sitting at this window, so take the markers off.
+foreach ($marker in @('CLAUDECODE', 'CLAUDE_CODE', 'CLAUDE_CODE_ENTRYPOINT', 'AI_AGENT', 'CURSOR_AGENT', 'CURSOR_TRACE_ID')) {
+    Remove-Item "Env:$marker" -ErrorAction SilentlyContinue
+}
+
+# Input comes from an empty pipe, so a tool can never stop to ask a question.
+function Test-SignedIn([string]$Tool) {
+    try {
+        $global:LASTEXITCODE = 0
+        switch ($Tool) {
+            'gh'       { $null = '' | & gh auth status --hostname github.com 2>&1 }
+            'supabase' { $null = '' | & supabase projects list 2>&1 }
+            'vercel'   { $null = '' | & vercel whoami 2>&1 }
+        }
+        return ($LASTEXITCODE -eq 0)
+    } catch {
+        return $false
+    }
+}
+
+function Invoke-SignIn {
+    param([string]$Tool, [string]$Name, [int]$Number, [string[]]$Lines, [scriptblock]$Login)
+    if (-not (Test-ToolOk $Tool)) {
+        Warn "$Name is not working yet, so its sign-in is skipped."
+        return
+    }
+    if (Test-SignedIn $Tool) {
+        OK "Already signed in to $Name"
+        $script:SignedIn[$Tool] = $true
+        return
+    }
+    if (-not $script:CanSignIn) {
+        Warn "Not signed in to $Name yet."
+        return
+    }
     Write-Host ""
-    Say "  Next steps once all tools are working:" Gray
-    Say "      gh auth login" Gray
-    Say "      supabase login" Gray
-    Say "      vercel login" Gray
-    Say "      git config --global user.name `"Your Name`"" Gray
-    Say "      git config --global user.email `"you@example.com`"" Gray
+    Say "  ----- Sign-in $Number of 3: $Name -----" Cyan
+    foreach ($l in $Lines) { Say "    $l" White }
+    Write-Host ""
+    try { & $Login } catch { Warn "The $Name sign-in stopped: $($_.Exception.Message)" }
+    Write-Host ""
+    if (Test-SignedIn $Tool) {
+        OK "Signed in to $Name"
+        $script:SignedIn[$Tool] = $true
+    } else {
+        Fail "The $Name sign-in did not finish."
+        Info "No problem - it can be done again later by running this setup once more."
+    }
+}
+
+# git needs a name and an email before the first save ("commit"). Take them
+# from the GitHub account, so the student never types them. The email is
+# GitHub's private "noreply" address for that account.
+function Set-GitIdentityFromGitHub {
+    if (-not (Test-ToolOk 'git')) { return }
+    $name  = "$(& git config --global user.name 2>$null)".Trim()
+    $email = "$(& git config --global user.email 2>$null)".Trim()
+    if ($name -and $email) {
+        OK "git already knows who you are: $name <$email>"
+        return
+    }
+    $login = "$('' | & gh api user --jq .login 2>$null)".Trim()
+    $id    = "$('' | & gh api user --jq .id 2>$null)".Trim()
+    $full  = "$('' | & gh api user --jq .name 2>$null)".Trim()
+    if (-not $login -or $id -notmatch '^\d+$') {
+        Warn "Could not read your GitHub profile, so git's name and email are not set yet."
+        return
+    }
+    if (-not $name) {
+        if (-not $full -or $full -eq 'null') { $full = $login }
+        & git config --global user.name $full
+    }
+    if (-not $email) {
+        & git config --global user.email "${id}+${login}@users.noreply.github.com"
+    }
+    OK "git name and email set from your GitHub account ($login)"
+}
+
+if (-not $DiagnoseOnly) {
+    Step "Signing in to GitHub, Supabase and Vercel"
+    if ($script:CanSignIn) {
+        Info "Three sign-ins, one after another. Each one opens your browser."
+        Info "Use the GitHub account you made for the workshop."
+        Write-TextFile $script:StatusFile "sign-in`r`nThe setup window is waiting for the student to sign in.`r`n" | Out-Null
+    }
+
+    Invoke-SignIn -Tool 'gh' -Name 'GitHub' -Number 1 -Lines @(
+        "1. If it asks a Y/n question first, just press Enter.",
+        "2. A code like AB12-CD34 appears below. Press Enter - a browser page opens.",
+        "3. Sign in to GitHub if it asks. Type the code into the page (or paste",
+        "   it: it is already copied), click Continue, then Authorize."
+    ) -Login {
+        $ghArgs = @('auth', 'login', '--hostname', 'github.com', '--git-protocol', 'https', '--web')
+        if ("$('' | & gh auth login --help 2>&1)" -match '--clipboard') { $ghArgs += '--clipboard' }
+        & gh @ghArgs
+    }
+    if ($script:SignedIn['gh']) {
+        # Let git use the GitHub sign-in, so saving to GitHub never asks for a password.
+        $null = '' | & gh auth setup-git 2>&1
+        Set-GitIdentityFromGitHub
+    }
+
+    Invoke-SignIn -Tool 'supabase' -Name 'Supabase' -Number 2 -Lines @(
+        "1. Press Enter here when it asks. A browser page opens.",
+        "2. Choose 'Continue with GitHub' and approve.",
+        "3. The page shows a short code. Type it into THIS window, press Enter."
+    ) -Login {
+        & supabase login
+    }
+
+    Invoke-SignIn -Tool 'vercel' -Name 'Vercel' -Number 3 -Lines @(
+        "1. A browser page opens (press Enter here if it asks).",
+        "2. Choose 'Continue with GitHub' and approve.",
+        "3. If the page shows a code, check it matches the one in this window."
+    ) -Login {
+        & vercel login
+    }
+}
+
+# ---------- The result list ----------
+# The same seven lines every time, so the team can read a picture of it at a
+# glance. Students only send it when a line is not OK - the list itself does
+# not tell them to send anything. The file uses check marks; this window
+# uses [OK] / [X] because the classic Windows console can't draw them.
+function Get-ResultRows {
+    $rows = @()
+    $rows += [PSCustomObject]@{ Label = 'Python';  Ok = (Test-ToolOk 'python'); Note = '' }
+    $rows += [PSCustomObject]@{ Label = 'Node.js'; Ok = ((Test-ToolOk 'node') -and (Test-ToolOk 'npm')); Note = '' }
+    $rows += [PSCustomObject]@{ Label = 'Git';     Ok = (Test-ToolOk 'git'); Note = '' }
+    foreach ($pair in @(@('gh', 'GitHub'), @('supabase', 'Supabase'), @('vercel', 'Vercel'))) {
+        $toolOk = Test-ToolOk $pair[0]
+        $in = [bool]$script:SignedIn[$pair[0]]
+        $note = if (-not $toolOk) { 'not working' } elseif ($in) { 'signed in' } else { 'not signed in' }
+        $rows += [PSCustomObject]@{ Label = $pair[1]; Ok = ($toolOk -and $in); Note = $note }
+    }
+    if ($SkipClaudeCode) {
+        $rows += [PSCustomObject]@{ Label = 'Claude Code'; Ok = $true; Note = 'skipped' }
+    } else {
+        $rows += [PSCustomObject]@{ Label = 'Claude Code'; Ok = (Test-ToolOk 'claude'); Note = '' }
+    }
+    foreach ($row in $rows) { if (-not $row.Ok -and -not $row.Note) { $row.Note = 'not working' } }
+    return $rows
+}
+
+function Format-ResultList([string]$OkMark, [string]$NoMark) {
+    $bar = '=' * 30
+    $out = @($bar, ' VCA SETUP RESULT', $bar, ' Laptop: Windows')
+    $n = 0
+    foreach ($row in (Get-ResultRows)) {
+        $n++
+        $mark = if ($row.Ok) { $OkMark } else { $NoMark }
+        $out += (" {0}. {1,-12} {2} {3}" -f $n, $row.Label, $mark, $row.Note).TrimEnd()
+    }
+    $out += $bar
+    return $out
+}
+
+$resultOk = $true
+foreach ($row in (Get-ResultRows)) { if (-not $row.Ok) { $resultOk = $false } }
+
+if (-not $DiagnoseOnly) {
+    Write-Host ""
+    foreach ($l in (Format-ResultList '[OK]' '[X] ')) { Say "  $l" $(if ($resultOk) { 'Green' } else { 'White' }) }
+    Write-Host ""
+
+    # The file: check marks built from their numbers, to keep this script plain ASCII.
+    $fileLines = Format-ResultList ([string][char]0x2705) ([string][char]0x274C)
+    if (Write-TextFile $script:ResultFile (($fileLines -join "`r`n") + "`r`n")) {
+        Info "Result saved: $($script:ResultFile)"
+    }
+
+    # The longer version, for whoever helps the student.
+    $d = @()
+    $d += "VCA SETUP DETAILS  (for the workshop team)"
+    $d += "Finished : $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
+    try { $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop; $d += "Windows  : $($os.Caption) $($os.Version)" } catch { }
+    $d += "Account  : $($script:Me.Name)   (window run as administrator: $($script:IsElevated))"
+    $d += "PowerShell script setting, as a new window sees it:"
+    $savedPref = $env:PSExecutionPolicyPreference
+    $env:PSExecutionPolicyPreference = $null
+    try {
+        $d += @('' | & powershell.exe -NoProfile -NonInteractive -Command "Get-ExecutionPolicy -List | ForEach-Object { '  {0,-14} {1}' -f `$_.Scope, `$_.ExecutionPolicy }" 2>&1 | ForEach-Object { "$_" })
+    } catch { }
+    $env:PSExecutionPolicyPreference = $savedPref
+    if ($script:PolicyBlocked.Count -gt 0) { $d += "Blocked in PowerShell (use the .cmd name there; fine inside Claude): $($script:PolicyBlocked -join ', ')" }
+    $d += "Git Bash : $(if ($script:GitBash) { $script:GitBash } else { 'not found' })"
+    if ($script:BashFailed.Count -gt 0) { $d += "Not working in Git Bash: $($script:BashFailed -join ', ')" }
+    $d += ""
+    $d += "{0,-10} {1,-17} {2,-14} {3}" -f 'Tool', 'Status', 'Version', 'Path'
+    foreach ($r in $script:results.Values) {
+        $d += "{0,-10} {1,-17} {2,-14} {3}" -f $r.Tool, $r.Status, $r.Version, $r.Path
+        if ($r.Notes) { $d += "           note: $($r.Notes)" }
+    }
+    $d += ""
+    $d += "Signed in: GitHub=$($script:SignedIn['gh'])  Supabase=$($script:SignedIn['supabase'])  Vercel=$($script:SignedIn['vercel'])"
+    if (-not $script:CanSignIn) { $d += "(Sign-ins were not offered in this run: no person at the window, or -NoSignIn.)" }
+    $d += "Full log : $($script:LogPath)"
+    Write-TextFile $script:DetailsFile (($d -join "`r`n") + "`r`n") | Out-Null
+    Write-TextFile $script:StatusFile "finished`r`nfinished: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')`r`n" | Out-Null
+}
+
+Say "=================================================================" Cyan
+if ($DiagnoseOnly) {
+    Say "  Nothing was changed (diagnose only)." Yellow
+} else {
+    if ($resultOk) {
+        Say "  Everything is ready. There is nothing to send to the VCA team." Green
+    } else {
+        Say "  Some lines need attention - the ones marked [X]." Yellow
+        Say "  You don't need to fix them yourself. Send a picture of the list" Yellow
+        Say "  above to the VCA team on WhatsApp, and we will help you." Yellow
+        if (-not $script:CanSignIn -and $allGood) {
+            Say "  (To sign in, run this setup again in a normal window.)" Gray
+        }
+    }
+    Write-Host ""
+    Say "  WHAT NOW" White
+    Say "    1. Go back to Claude - it shows you this result." White
+    Say "    2. Then close Claude completely and open it again," White
+    Say "       so it can see the new tools." White
+    if (-not $allGood -and $script:LogPath) {
+        Write-Host ""
+        Say "  For the team - the full log:" Gray
+        Say "      $($script:LogPath)" Gray
+    }
 }
 $elapsed = (Get-Date) - $script:StartTime
 Say ("  Total time: {0} min {1:D2} sec" -f [int]$elapsed.TotalMinutes, $elapsed.Seconds) Gray

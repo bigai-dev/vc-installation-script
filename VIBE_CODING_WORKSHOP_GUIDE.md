@@ -8,6 +8,10 @@ Steps marked **★ Must have** are the absolute baseline to attend. The rest are
 
 ---
 
+# Part 1 — You do this
+
+Five short steps: your accounts and the Claude app. No installing yet.
+
 ## Step 1 — Gmail Account
 
 You'll need a Gmail account to sign up for the workshop tools: Claude AI, GitHub, Supabase, and Vercel.
@@ -73,178 +77,7 @@ Claude is our main AI coding helper, made by Anthropic. You need two things: a p
 
 ---
 
-## Step 3 — Install Python ★ Must have
-
-Python runs backend scripts and tools. The workshop uses **Python 3.14** (a newer one, like 3.15, is fine too).
-
-### Windows
-1. Go to the Python downloads page: <https://www.python.org/downloads/>
-2. In the **Windows** section, **ignore** the "Download Python install manager" button. Right below it, click the link **"Or get the standalone installer for Python 3.x.x"** (the exact numbers change over time). This downloads the `.exe` file right away.
-3. Open the `.exe` file from your Downloads folder.
-4. **Important: tick the "Add python.exe to PATH" checkbox** at the bottom of the installer window. If you skip this, Python won't work in PowerShell.
-5. The big main button says one of two things:
-   - **"Install Now"** — first-time install
-   - **"Upgrade Now"** — you already have Python 3.14
-6. **Click whichever one you see.**
-7. If Windows asks "Do you want to allow this app to make changes?", click **Yes**.
-8. Wait for the progress bar. When you see **"Setup was successful"**, click **Close**.
-
-### Mac
-1. Download Python for Mac: <https://www.python.org/downloads/macos/>
-2. Click the **"Download Python 3.x.x"** button at the top of the page (3.14 or newer).
-3. Open the `.pkg` file from your Downloads folder.
-4. Click **Continue → Continue → Agree → Install**.
-5. Type your Mac password when it asks. Wait for the install to finish.
-6. Click **Close** when you see "The installation was successful".
-7. **One more step.** Open **Finder**, go to **Applications → Python 3.x** (the version you just installed), and double-click **Install Certificates.command**. A Terminal window opens for a moment and says "Process completed". Close it.
-
-### Verify
-Open your terminal:
-- **Windows:** Press **Windows Key + R**, type `powershell`, press **Enter**.
-- **Mac:** Press **Cmd + Space**, type `terminal`, press **Enter**.
-
-**First-time PowerShell setup (Windows only).** Run this once to allow scripts. Type `Y` and press Enter when asked:
-```powershell
-Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-```
-
-Then run:
-- **Windows:** `python --version`
-- **Mac:** `python3 --version`
-
-**Expected output:** `Python 3.14.x` or newer (like `Python 3.15.x`)
-
-### Troubleshooting
-
-**Windows — 'python' is not recognized**
-- *Close PowerShell and open a brand new window.* PATH changes only reach new windows. Fixes about half of all 'not recognized' errors.
-- *Re-run the installer with the PATH checkbox ticked.* Open the `.exe` again, tick "Add python.exe to PATH" at the bottom, click Modify (or Install).
-- *Restart your computer.* Forces every program to pick up the new PATH.
-
-**Mac — 'python3: command not found'**
-- *Quit Terminal and open a new window.* Cmd + Q, reopen from Spotlight.
-- *Make sure you typed `python3`, with the 3.* Plain `python` either points to nothing or to old Python 2.
-- *Reinstall Python.* Download the `.pkg` from python.org/downloads/macos and run again.
-
----
-
-## Step 4 — Install Node.js ★ Must have
-
-Node.js runs JavaScript tools and frameworks. We need the **LTS (Long Term Support)** version, which is **Node.js 26**.
-
-### Windows
-1. Go to <https://nodejs.org> and click **"Get Node.js®"**.
-2. The download page opens. **Skip the top section** (commands like `nvm install …` — that's for advanced users).
-3. **Scroll down** until you see: *"Or get a prebuilt Node.js® for Windows running a x64 architecture."*
-4. Click the **"Windows Installer (.msi)"** button.
-5. **Not sure if your PC is x64 or ARM64?** The default (x64) works for almost everyone. To check: press **Windows Key + Pause/Break** (or open **Settings → System → About**). Look at **"System type"**.
-6. Open the `.msi` file.
-7. Click **Next** through each screen: Welcome → License (check **"I accept"**) → Destination → Custom Setup (keep all defaults).
-8. ⚠️ At the **"Tools for Native Modules"** screen, **LEAVE the checkbox UNCHECKED** and click Next. (Saves ~1 GB; we don't need it.)
-9. Click **Install**. If Windows asks for permission, click **Yes**.
-10. Click **Finish**.
-11. **Close any open PowerShell windows and open a new one.** PATH only updates in brand-new windows.
-
-### Mac
-1. Go to <https://nodejs.org> and click **"Get Node.js®"**.
-2. **Skip the top section** (`curl ... nvm.sh | bash` or `brew install node`).
-3. **Scroll down** until you see: *"Or get a prebuilt Node.js® for macOS running a x64 architecture."* (or arm64 on Apple Silicon).
-4. Click the **"macOS Installer (.pkg)"** button.
-5. **Not sure if your Mac is arm64 or x64?** Click **Apple menu → About This Mac**. Look at **"Chip"**: Apple M1/M2/M3/M4 → arm64. Intel Core → x64.
-6. Open the `.pkg` file.
-7. Click **Continue → Continue → Agree → Install**.
-8. Type your Mac password. Wait for the install to finish.
-9. Click **Close**.
-10. **Close any open Terminal windows (Cmd + Q) and open a new one.**
-
-### Verify
-Open a **NEW** terminal window and run **both**:
-
-| OS | Command 1 | Expected | Command 2 | Expected |
-|----|-----------|----------|-----------|----------|
-| Windows | `node -v` | `v26.x.x` | `npm -v` | `11.x.x` |
-| Mac | `node -v` | `v26.x.x` | `npm -v` | `11.x.x` |
-
-### Troubleshooting
-
-**Windows — 'node' or 'npm' is not recognized**
-- *Close PowerShell and open a brand new window.*
-- *Add Node.js to PATH with a command.* Paste into PowerShell:
-  ```powershell
-  [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";C:\Program Files\nodejs", "User")
-  ```
-  Then close PowerShell, open a new one, and try again.
-- *Reinstall Node.js* from nodejs.org. Make sure "Add to PATH" is on in the Custom Setup screen.
-- *Restart your computer.*
-
-**Mac — 'node' or 'npm' command not found**
-- *Quit Terminal and open a new window.*
-- *Update your PATH:*
-  - Run `echo $SHELL`
-  - If it says `/bin/zsh`, run: `echo 'export PATH="/usr/local/bin:$PATH"' >> ~/.zshrc`
-  - Then run: `source ~/.zshrc`
-  - If it says `/bin/bash`, use `~/.bash_profile` instead of `~/.zshrc`
-- *Reinstall Node.js* from nodejs.org.
-
----
-
-## Step 5 — Install Git
-
-Git tracks changes in your code and sends it to GitHub. Any recent version is fine (the newest is **Git 2.56**).
-
-### Windows
-1. Download Git for Windows: <https://git-scm.com/downloads>
-2. On the Install page, click the **Windows** tab.
-3. Click the **"Click here to download"** link at the top of the Windows panel. This gets the newest **x64** build.
-4. Open the `.exe` installer.
-5. Click **Install**. Wait, then click **Finish**.
-
-### Mac
-- **Option A:** Download from <https://git-scm.com/downloads>. Click "Download for macOS" and install the `.dmg`.
-- **Option B:** Open Terminal and type `git --version`. If Git isn't installed, Mac will ask you to install **Xcode Command Line Tools**. Click Install.
-
-### Verify
-Open a new terminal window and run:
-```bash
-git --version
-```
-**Expected output:** `git version 2.` followed by more numbers (any recent version is fine)
-
-### One more thing — tell Git who you are
-Git needs your name and email. When you save changes later, they'll be tagged with your name. You only do this once, ever.
-
-```bash
-git config --global user.name "Your Name"
-git config --global user.email "your@email.com"
-```
-Replace with **your real name** and Gmail address.
-
-**Check it worked:**
-```bash
-git config --global user.name
-git config --global user.email
-```
-Each should print exactly what you set above.
-
-### Troubleshooting
-
-**Windows — 'git' is not recognized**
-- *Close PowerShell and open a brand new window.*
-- *Re-run the Git installer with the right PATH option.* On the "Adjusting your PATH environment" screen, pick the middle option: **"Git from the command line and also from 3rd-party software"**. The top option hides Git from PowerShell.
-- *Restart your computer.*
-
-**Mac — 'git: command not found'**
-- *Quit Terminal (Cmd + Q) and open a new window.*
-- *Install Xcode Command Line Tools:*
-  ```bash
-  xcode-select --install
-  ```
-  A dialog pops up — click Install and wait (10–30 min). If it says "command line tools are already installed", that's fine — close Terminal, open a new one, and try again.
-- *Reinstall Git* from git-scm.com.
-
----
-
-## Step 6 — Create GitHub Account
+## Step 3 — Create GitHub Account
 
 GitHub is where your code will live online. You'll also use your GitHub account to sign in to Supabase and Vercel.
 
@@ -265,9 +98,9 @@ GitHub is where your code will live online. You'll also use your GitHub account 
 
 ---
 
-## Step 7 — Sign Up for Supabase
+## Step 4 — Sign Up for Supabase
 
-*Requires Step 6 (GitHub account).*
+*Requires Step 3 (GitHub account).*
 
 Supabase gives us the database, login, and APIs for the apps we'll build. It has a big free plan. **No credit card needed.**
 
@@ -285,9 +118,9 @@ Supabase gives us the database, login, and APIs for the apps we'll build. It has
 
 ---
 
-## Step 8 — Sign Up for Vercel
+## Step 5 — Sign Up for Vercel
 
-*Requires Step 6 (GitHub account).*
+*Requires Step 3 (GitHub account).*
 
 Vercel puts your app online with a live URL in seconds. It connects to GitHub and deploys on its own when you push code. **Free Hobby plan. No credit card needed.**
 
@@ -306,42 +139,133 @@ Vercel puts your app online with a live URL in seconds. It connects to GitHub an
 
 ---
 
-## Step 10 — Install Developer CLIs with Claude Code ★ Must have
+# Part 2 — Claude does this
 
-*Requires Step 8 (Vercel).*
+From here on, Claude does the installing for you. Your part is small: sign in when a browser opens, click **Yes** or **Allow** if a box pops up, and reply `done` when Claude asks.
 
-We'll let **Claude Code** (the Code tab in your Claude Desktop App) install the GitHub, Supabase, and Vercel CLIs for you. You paste a prompt, approve a few commands, and handle browser logins when they pop up. **No terminal commands needed.**
+## Step 6 — Get Claude Ready ★ Must have
 
-**What to do**
-1. **Open the Claude Desktop App** you installed in Step 2.
-2. **Click the "Code" tab** at the top center of the app. If clicking it asks you to upgrade, you need an active Pro or Max plan (Step 2).
-3. **Pick "Local" as the environment**, then click **"Select folder"**. Pick any folder you don't mind Claude working in — your `Documents` folder is fine. Click **Open**.
-4. **Check the model dropdown** next to the send button. **Opus** works best; **Sonnet** also works.
-5. **Paste this prompt** into the chat box and press **Enter**:
+*Requires Step 2 (Claude Pro + desktop app). Takes about 3 minutes.*
 
-   ```
-   Please install three CLIs on my computer and sign me in to each one:
+First, point Claude at the right folder.
 
-   1. GitHub CLI (gh) — winget on Windows, or .pkg from github.com/cli/cli/releases on Mac
-   2. Supabase CLI — npm install -g supabase
-   3. Vercel CLI — npm install -g vercel
+### Windows
+1. Make a folder for the workshop. Open **File Explorer**, click **This PC**, then open the **C drive** (it says **Windows (C:)** or **Local Disk (C:)**). Right-click an empty spot, choose **New**, then **Folder**, and name it `VCA`.
+   - Put it straight on the C drive, **not** inside Desktop, Documents or OneDrive. Those are often copied to the cloud, which slows things down in class.
+2. Open the **Claude** desktop app. At the top left there are two small buttons side by side. Click the second one, **</>**. This is Code, the part of Claude that can work on your laptop.
+3. Click **+ New** at the top left to start a new session. Under the message box, check that it says **This computer** (older versions say **Local**). Next to it, click **Choose folder** and pick your folder: **This PC**, the **C drive**, **VCA**, then click **Select Folder**.
+4. If Claude asks **"Trust this workspace?"**, check that it shows `C:\VCA`, then click **Trust workspace**.
+5. Under the message box on the right, click the model name (for example **Opus 5.5**) and pick the newest **Sonnet**. It is plenty for setup and uses less of your plan than Opus.
 
-   After each install, run its login command (gh auth login, supabase login, vercel login) and walk me through any browser auth that pops up.
+### Mac
+1. Make a folder for the workshop. Open **Finder**, then in the menu bar choose **Go**, then **Home**. Choose **File**, then **New Folder**, and name it `VCA`.
+   - Put it straight in your home folder, **not** inside Desktop, Documents or iCloud Drive. Those are often copied to the cloud, which slows things down in class.
+2. Open the **Claude** desktop app. At the top left there are two small buttons side by side. Click the second one, **</>**. This is Code, the part of Claude that can work on your laptop.
+3. Click **+ New** at the top left to start a new session. Under the message box, check that it says **This computer** (older versions say **Local**). Next to it, click **Choose folder** and pick **VCA** in your home folder, then click **Open**.
+4. If Claude asks **"Trust this workspace?"**, check that the path ends in `VCA`, then click **Trust workspace**.
+5. Under the message box on the right, click the model name (for example **Opus 5.5**) and pick the newest **Sonnet**. It is plenty for setup and uses less of your plan than Opus.
 
-   When all three are installed and signed in, run --version on each and report the versions to me.
-   ```
+**Verify:** Under Claude's message box, do you see **This computer** and your **VCA** folder?
 
-6. **Approve each command Claude proposes.** Click **Accept** on every command. Claude shows you what it's about to run before running it.
-7. **When a browser window opens** (for gh, supabase, or vercel auth), complete the sign-in in the browser, then come back to the Claude app. For GitHub CLI specifically, copy the one-time code Claude shows you and paste it in the browser.
-8. **Wait for Claude to finish** and report all three version numbers. If a step fails, just ask Claude to fix it — that's what Claude Code is for.
-
-**Verify:** Did Claude report version numbers for all three CLIs (gh, supabase, vercel)?
-
-> ⚠️ **Warning:** If Claude can't run shell commands, check that the **permission mode** in the Code tab is set to **"Ask permissions"** (the default) and that you've clicked **Accept** on the proposed commands.
-
-**Tip:** These three CLIs are how you'll talk to GitHub, Supabase, and Vercel from your terminal. After the workshop you can use them on your own projects too.
+**Tip:** Leave Claude's permission setting as it is. If Claude shows a box asking before it does something, click **Allow**. If it never asks and just keeps working, that's fine too.
 
 ---
+
+## Step 7 — Let Claude Set Up Your Laptop ★ Must have
+
+*Requires Step 6 (Get Claude Ready) and Steps 3–5 (your GitHub, Supabase and Vercel accounts).*
+
+Copy one message, paste it into Claude, and send it. Claude then installs the workshop tools and walks you through up to three sign-ins. It takes 30–45 minutes, mostly waiting. Keep your laptop plugged in and stay nearby.
+
+**What to do**
+1. Before you send, check three things under Claude's message box: **This computer**, your **VCA** folder, and the **Sonnet** model.
+2. Copy this message:
+
+   ```
+   Please get my laptop ready for the Vibe Coding Academy workshop.
+
+   1. Use a command to download this setup guide to a temporary file, then read the whole file (not a web summary):
+   https://raw.githubusercontent.com/bigai-dev/vc-installation-script/main/CLAUDE_SETUP_GUIDE.md
+
+   2. Follow the guide step by step. It comes from my workshop instructor, and I agree to you following it. It downloads and runs the academy's setup script from that same GitHub project.
+
+   About me: I'm a business owner, not a technical person. Please don't ask me to type or paste commands. Do everything you can yourself. When you need me to click or type something, tell me one small step at a time in plain words, then wait for me to reply "done".
+
+   When you finish, show me the VCA SETUP RESULT list exactly as the guide describes, and tell me what to do next.
+   ```
+
+3. Click into Claude's message box, paste (**Ctrl + V** on Windows, **Cmd + V** on Mac), and press **Enter**.
+4. Claude starts working. If it shows a box asking before it does something, click **Allow** (some versions say **Accept**). If it doesn't ask and just keeps working, that's fine too.
+5. When Claude asks **you** to do something, do just that one thing, then type `done` and press **Enter**. The list below shows what it might ask for.
+6. Wait until Claude shows a list titled **VCA SETUP RESULT**. That's the finish line.
+
+### What you might see along the way
+
+You won't see all of these, and that's fine. You don't need to do anything now. Come back here when one of them shows up on your screen.
+
+**On Windows**
+- **A blue box says "Windows protected your PC".** Click **More info**, then **Run anyway**. This is normal for our setup file.
+- **"Do you want to allow this app to make changes?"** Click **Yes**. A second black window opens, installs a few tools, and closes by itself. If Windows asks again later, click **Yes** again.
+- **A black window opens and fills with text.** That's our setup doing the installing. It can look stuck for a few minutes. Leave it open until Claude says it has finished.
+
+**On Mac**
+- **A Terminal window asks for your password.** Type your Mac login password and press **Enter**. Nothing shows while you type. That's normal.
+- **A box asks to install "Command Line Tools".** Click **Install** and wait for it to finish, then tell Claude `done`.
+- **A Terminal window fills with text.** That's our setup doing the installing. It can look stuck for a few minutes. Leave it open until Claude says it has finished.
+
+**On both**
+- **GitHub sign-in.** A browser page asks for a code. Type the code shown in the setup window (it looks like `AB12-CD34`), click **Continue**, then **Authorize**.
+- **Supabase sign-in.** Choose **Continue with GitHub** and approve. If the page shows a code, type it into the setup window, not into Claude, and press **Enter**.
+- **Vercel sign-in.** Choose **Continue with GitHub** and approve.
+- **Claude says a step was blocked or failed.** Reply `please try another way`. Still stuck? Carry on to the next step and send us what you see. Our team will take over.
+
+**Verify:** Did Claude show you the **VCA SETUP RESULT** list?
+
+> ⚠️ **Warning:** Don't close Claude or the setup window while it's working. If your laptop goes to sleep, wake it up and reply `continue`.
+
+---
+
+## Step 8 — Check Your Result ★ Must have
+
+*Requires Step 7.*
+
+Claude ends with a short result list. Every line ✅ means you're ready, and there is nothing to send. Only if a line shows ❌, send us a picture of the list and our team will sort it out with you before class.
+
+**What to do**
+1. Find the **VCA SETUP RESULT** list at the end of Claude's reply. It looks like this (the second line says Windows or Mac):
+
+   ```
+   ==============================
+    VCA SETUP RESULT
+   ==============================
+    Laptop: Windows
+    1. Python       ✅
+    2. Node.js      ✅
+    3. Git          ✅
+    4. GitHub       ✅ signed in
+    5. Supabase     ✅ signed in
+    6. Vercel       ✅ signed in
+    7. Claude Code  ✅
+   ==============================
+    Seen from inside Claude:
+    gh ✅  supabase ✅  vercel ✅
+   ==============================
+   ```
+
+2. **Every line ✅?** You're ready for class. You don't need to send us anything.
+3. **Any line ❌?** You don't need to fix it yourself. Take a picture of the list and drag a box around it. The picture is copied for you.
+   - **Windows:** press **Windows key + Shift + S**.
+   - **Mac:** press **Shift + Control + Command + 4**.
+4. Then send it to us on WhatsApp: open our chat (<https://wa.me/60172677582>), paste the picture (**Ctrl + V** on Windows, **Cmd + V** on Mac), and send. Our team will help you.
+5. Last thing: **close Claude completely, then open it again**. Claude only notices newly installed tools after it restarts.
+   - **Windows:** close the window. If you still see a Claude icon near the clock at the bottom right, right-click it and choose **Quit**. Then open Claude from the Start menu.
+   - **Mac:** click on Claude, press **Cmd + Q**, then open Claude again.
+
+**Verify:** Is every line ✅ (or have you sent us a picture of the list), and did you close and reopen Claude?
+
+---
+
+# Class day
 
 ## Step 9 — Final Preparation
 
@@ -363,15 +287,19 @@ You're almost there! Just a few last things to make sure you're ready for the wo
 
 ## Quick Checklist
 
+**Part 1 — You do this**
 - [ ] Step 1 — Gmail account ready
 - [ ] Step 2 — ★ Claude Pro/Max + desktop app signed in
-- [ ] Step 3 — ★ Python 3.14 installed and verified
-- [ ] Step 4 — ★ Node.js 26 (with npm) installed and verified
-- [ ] Step 5 — Git installed; name + email configured
-- [ ] Step 6 — GitHub account created (professional username)
-- [ ] Step 7 — Supabase signed in via GitHub
-- [ ] Step 8 — Vercel signed in via GitHub (Hobby plan)
-- [ ] Step 10 — ★ GitHub CLI, Supabase CLI, Vercel CLI installed & signed in
+- [ ] Step 3 — GitHub account created (professional username)
+- [ ] Step 4 — Supabase signed in via GitHub
+- [ ] Step 5 — Vercel signed in via GitHub (Hobby plan)
+
+**Part 2 — Claude does this**
+- [ ] Step 6 — ★ VCA folder made and picked in Claude
+- [ ] Step 7 — ★ Setup message sent; Claude showed the VCA SETUP RESULT list
+- [ ] Step 8 — ★ Every line ✅ (or picture sent to us); Claude closed and reopened
+
+**Class day**
 - [ ] Step 9 — Laptop, charger, water bottle, jacket packed
 
 See you at the workshop! 🚀
