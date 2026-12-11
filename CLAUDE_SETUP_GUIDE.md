@@ -186,8 +186,9 @@ The setup window prints the exact steps each time. Explain them only if the
 student asks or seems stuck. All typing happens **in the setup window or the
 browser, not in this chat.**
 
-- **GitHub:** if the window asks a Y/n question, press Enter. A code like
-  `AB12-CD34` appears; press Enter and a browser page opens. Sign in to GitHub,
+- **GitHub:** a code like `AB12-CD34` appears in the window and a browser page
+  opens. On Windows the window may first ask a Y/n question and then to press
+  Enter: press Enter each time. On a Mac it asks nothing. Sign in to GitHub,
   type the code on the page, click **Continue**, then **Authorize**.
 - **Supabase:** press Enter in the window; a browser page opens. Choose
   **Continue with GitHub** and approve. The page shows a short code — type it

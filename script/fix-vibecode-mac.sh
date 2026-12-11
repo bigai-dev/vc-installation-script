@@ -1544,10 +1544,10 @@ sign_in() {
 sign_in_help() {
     case "$1" in
         gh)
-            say "    1. If it asks a Y/n question first, just press Enter." ""
-            say "    2. A code like AB12-CD34 appears below. Press Enter - a browser page opens." ""
-            say "    3. Sign in to GitHub if it asks. Type the code into the page (or paste" ""
-            say "       it: it is already copied), click Continue, then Authorize." "" ;;
+            say "    1. A code like AB12-CD34 appears below, and a browser page opens." ""
+            say "    2. Sign in to GitHub if it asks. Type the code into the page (or paste" ""
+            say "       it: it is already copied), click Continue, then Authorize." ""
+            say "    3. Come back to this window. It carries on by itself." "" ;;
         supabase)
             say "    1. Press Enter here when it asks. A browser page opens." ""
             say "    2. Choose 'Continue with GitHub' and approve." ""
@@ -1603,7 +1603,16 @@ if [ "$DIAGNOSE_ONLY" -eq 0 ]; then
     if tool_ok gh && gh auth login --help 2>&1 </dev/null | grep -q -- '--clipboard'; then
         gh_login_args+=(--clipboard)
     fi
-    sign_in gh GitHub 1 gh "${gh_login_args[@]}"
+    # GitHub's own questions ("Y/n", "Press Enter") are switched off: on some
+    # Macs the Terminal app answers a behind-the-scenes query at that moment and
+    # the question reads it as a wrong reply, which ends the sign-in. With the
+    # questions off gh shows the code and waits, but no longer opens the browser
+    # itself, so that is done here.
+    gh_browser_login() {
+        ( sleep 4; open "https://github.com/login/device" >/dev/null 2>&1 ) &
+        GH_PROMPT_DISABLED=1 gh "${gh_login_args[@]}"
+    }
+    sign_in gh GitHub 1 gh_browser_login
     if [ "$SIGNED_gh" -eq 1 ]; then
         # Let git use the GitHub sign-in, so saving to GitHub never asks for a password.
         gh auth setup-git </dev/null >/dev/null 2>&1 || true
