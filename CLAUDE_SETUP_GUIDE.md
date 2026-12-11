@@ -295,7 +295,7 @@ fine, see Step 7.
     Laptop: Windows
     1. Python       ✅
     2. Node.js      ✅
-    3. Git          ✅ name and email set
+    3. Git          ✅ name+email set
     4. GitHub       ✅ signed in
     5. Supabase     ✅ signed in
     6. Vercel       ✅ signed in
@@ -329,10 +329,11 @@ words:
   again so they can redo just that sign-in (Step 4 again — it skips everything
   that is already done). If that turns the list all ✅, treat it as above.
   If they say no, or it fails again, carry on below.
-- **The Git line says `name and email not set yet`** (with a ✅): nothing to
-  do. Git gets them from the GitHub sign-in, so the GitHub line is the one
-  that matters. If it says `name and email not set` with a ❌, treat it like
-  any other ❌.
+- **The Git line** says `name+email set` when git knows the student's name
+  and e-mail (it takes them from the GitHub sign-in). A plain ✅ with nothing
+  after it means they are not set yet because GitHub is not signed in — the
+  GitHub line is the one to deal with. `no name+email` with a ❌ is like any
+  other ❌.
 - Do not try to fix anything else yourself.
 - Ask them to **take a picture of the list and send it to the VCA team on
   WhatsApp** — the workshop handbook shows how (the step called "Check Your

@@ -1800,20 +1800,21 @@ function Get-ResultRows {
     $rows += [PSCustomObject]@{ Label = 'Python';  Ok = (Test-ToolOk 'python'); Note = '' }
     $rows += [PSCustomObject]@{ Label = 'Node.js'; Ok = ((Test-ToolOk 'node') -and (Test-ToolOk 'npm')); Note = '' }
     # Git also needs a name and an email before the first save. The setup takes
-    # them from the GitHub account, so without the GitHub sign-in they are simply
-    # "not set yet" (the GitHub line already shows what is missing). Signed in
-    # to GitHub and still not set is a real problem, so that one is marked.
+    # them from the GitHub account, so without the GitHub sign-in the line says
+    # nothing about them (the GitHub line already shows what is missing). Signed
+    # in to GitHub and still not set is a real problem, so that one is marked.
+    # Keep the notes short: a line must fit a phone screen (34 characters).
     if (-not (Test-ToolOk 'git')) {
         $rows += [PSCustomObject]@{ Label = 'Git'; Ok = $false; Note = '' }
     } else {
         $gitName  = "$(& git config --global user.name 2>$null)".Trim()
         $gitEmail = "$(& git config --global user.email 2>$null)".Trim()
         if ($gitName -and $gitEmail) {
-            $rows += [PSCustomObject]@{ Label = 'Git'; Ok = $true; Note = 'name and email set' }
+            $rows += [PSCustomObject]@{ Label = 'Git'; Ok = $true; Note = 'name+email set' }
         } elseif ([bool]$script:SignedIn['gh']) {
-            $rows += [PSCustomObject]@{ Label = 'Git'; Ok = $false; Note = 'name and email not set' }
+            $rows += [PSCustomObject]@{ Label = 'Git'; Ok = $false; Note = 'no name+email' }
         } else {
-            $rows += [PSCustomObject]@{ Label = 'Git'; Ok = $true; Note = 'name and email not set yet' }
+            $rows += [PSCustomObject]@{ Label = 'Git'; Ok = $true; Note = '' }
         }
     }
     foreach ($pair in @(@('gh', 'GitHub'), @('supabase', 'Supabase'), @('vercel', 'Vercel'))) {

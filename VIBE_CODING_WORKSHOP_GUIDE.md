@@ -241,7 +241,7 @@ Claude ends with a short result list. Every line ✅ means you're ready, and the
     Laptop: Windows
     1. Python       ✅
     2. Node.js      ✅
-    3. Git          ✅ name and email set
+    3. Git          ✅ name+email set
     4. GitHub       ✅ signed in
     5. Supabase     ✅ signed in
     6. Vercel       ✅ signed in
