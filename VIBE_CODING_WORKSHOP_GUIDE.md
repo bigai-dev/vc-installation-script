@@ -196,7 +196,7 @@ Copy one message, paste it into Claude, and send it. Claude then installs the wo
 
 3. Click into Claude's message box, paste (**Ctrl + V** on Windows, **Cmd + V** on Mac), and press **Enter**.
 4. Claude starts working. If it shows a box asking before it does something, click **Allow** (some versions say **Accept**). If it doesn't ask and just keeps working, that's fine too.
-5. When Claude asks **you** to do something, do just that one thing, then type `done` and press **Enter**. The list below shows what it might ask for.
+5. Claude tells you when it's **your** turn. Do just that one thing. Most of the time Claude notices by itself and carries on. If it asks you to reply, or seems to be waiting for you, type `done` and press **Enter**. The list below shows what it might ask for.
 6. Wait until Claude shows a list titled **VCA SETUP RESULT**. That's the finish line.
 
 ### What you might see along the way
@@ -209,14 +209,14 @@ You won't see all of these, and that's fine. You don't need to do anything now. 
 - **A black window opens and fills with text.** That's our setup doing the installing. It can look stuck for a few minutes. Leave it open until Claude says it has finished.
 
 **On Mac**
-- **A Terminal window asks for your password.** Type your Mac login password and press **Enter**. Nothing shows while you type. That's normal.
-- **A box asks to install "Command Line Tools".** Click **Install** and wait for it to finish, then tell Claude `done`.
+- **A Terminal window asks for your password.** Click the Terminal window, type your Mac login password and press **Enter**. Nothing shows while you type. That's normal. It can ask more than once. Do the same each time.
 - **A Terminal window fills with text.** That's our setup doing the installing. It can look stuck for a few minutes. Leave it open until Claude says it has finished.
+- **A box asks to install "Command Line Tools".** Most Macs never show this. If yours does, click **Install** and wait for it to finish, then tell Claude `done`.
 
 **On both**
-- **GitHub sign-in.** A browser page asks for a code. Type the code shown in the setup window (it looks like `AB12-CD34`), click **Continue**, then **Authorize**.
-- **Supabase sign-in.** Choose **Continue with GitHub** and approve. If the page shows a code, type it into the setup window, not into Claude, and press **Enter**.
-- **Vercel sign-in.** Choose **Continue with GitHub** and approve.
+- **GitHub sign-in.** A browser page opens. If it asks you to sign in to GitHub first, do that. GitHub may email you a short code to confirm it's you. The page then asks for a code: type the one shown in the setup window (it looks like `AB12-CD34`). It is already copied, so you can paste it instead. Click **Continue**, then **Authorize**.
+- **Supabase sign-in.** The setup window asks you to press Enter. Click the setup window and press **Enter**. A browser page opens. Choose **Continue with GitHub** and approve. The page then shows a code: type it into the setup window, not into Claude, and press **Enter**.
+- **Vercel sign-in.** If the setup window asks you to press Enter, click it and press **Enter**. On the browser page, choose **Continue with GitHub** and approve. If the page shows a code, check it matches the one in the setup window.
 - **Claude says a step was blocked or failed.** Reply `please try another way`. Still stuck? Carry on to the next step and send us what you see. Our team will take over.
 
 **Verify:** Did Claude show you the **VCA SETUP RESULT** list?

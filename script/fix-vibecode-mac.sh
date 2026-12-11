@@ -707,11 +707,27 @@ else
         exit 2
     fi
     info "Installing Homebrew (this may take a few minutes)..."
-    info "You will be asked for your macOS password."
-    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" || {
+    info "Type your Mac password if asked (nothing shows while you type)."
+    # Ask for the password here, once. With it in hand Homebrew's installer can
+    # run without stopping at its own "Press RETURN/ENTER to continue" question,
+    # which a student would not know to answer.
+    brew_installer="$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    brew_keep_pid=""
+    if sudo -v; then
+        # Keep the password fresh while the download runs, so it is not asked twice.
+        ( while sudo -n -v 2>/dev/null && kill -0 $$ 2>/dev/null; do sleep 50; done ) >/dev/null 2>&1 &
+        brew_keep_pid=$!
+        NONINTERACTIVE=1 /bin/bash -c "$brew_installer"
+    else
+        # No password given (or this account cannot use one): let Homebrew ask in its own way.
+        /bin/bash -c "$brew_installer"
+    fi
+    brew_rc=$?
+    [ -n "$brew_keep_pid" ] && kill "$brew_keep_pid" 2>/dev/null
+    if [ "$brew_rc" -ne 0 ] || [ -z "$brew_installer" ]; then
         fail "Homebrew install failed. Visit https://brew.sh for manual instructions."
         exit 2
-    }
+    fi
     if [ -x /opt/homebrew/bin/brew ]; then
         BREW_BIN="/opt/homebrew/bin/brew"
     elif [ -x /usr/local/bin/brew ]; then

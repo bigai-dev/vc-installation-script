@@ -105,8 +105,8 @@ their laptop:
 
 **Mac**
 - A Terminal window will open. That is the academy's setup. Leave it open.
-- It may ask for your **Mac password**. Type it and press Enter. Nothing shows
-  while you type — that is normal.
+- It may ask for your **Mac password**, sometimes more than once. Type it and
+  press Enter each time. Nothing shows while you type — that is normal.
 - Later the window asks you to sign in three times (GitHub, Supabase, Vercel).
   Each one opens your browser.
 
@@ -229,9 +229,10 @@ started. All typing happens **in the setup window or the browser, not in this
 chat.**
 
 - **GitHub:** a code like `AB12-CD34` appears in the window and a browser page
-  opens. On Windows the window may first ask a Y/n question and then to press
-  Enter: press Enter each time. On a Mac it asks nothing. Sign in to GitHub,
-  type the code on the page, click **Continue**, then **Authorize**.
+  opens. The window asks nothing. If the page asks them to sign in to GitHub
+  first, they do that (GitHub may e-mail them a code to confirm). Then they
+  type the code from the window on the page — it is already copied, so paste
+  works — click **Continue**, then **Authorize**.
 - **Supabase:** press Enter in the window; a browser page opens. Choose
   **Continue with GitHub** and approve. The page shows a short code — type it
   into the **setup window** and press Enter.

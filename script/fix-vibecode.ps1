@@ -1752,14 +1752,20 @@ if (-not $DiagnoseOnly) {
     }
 
     Invoke-SignIn -Tool 'gh' -Name 'GitHub' -Number 1 -Lines @(
-        "1. If it asks a Y/n question first, just press Enter.",
-        "2. A code like AB12-CD34 appears below. Press Enter - a browser page opens.",
-        "3. Sign in to GitHub if it asks. Type the code into the page (or paste",
-        "   it: it is already copied), click Continue, then Authorize."
+        "1. A browser page opens, and a code like AB12-CD34 appears below.",
+        "2. Sign in to GitHub if it asks. Type the code into the page (or paste",
+        "   it: it is already copied), click Continue, then Authorize.",
+        "3. Come back to this window. It carries on by itself."
     ) -Login {
         $ghArgs = @('auth', 'login', '--hostname', 'github.com', '--git-protocol', 'https', '--web')
         if ("$('' | & gh auth login --help 2>&1)" -match '--clipboard') { $ghArgs += '--clipboard' }
-        & gh @ghArgs
+        # GitHub's own questions ("Y/n", "Press Enter") are switched off, so the
+        # student has nothing to answer here. With them off gh shows the code and
+        # waits, but does not open the browser itself, so that is done here.
+        try { Start-Process 'https://github.com/login/device' } catch { Info "Open this page in your browser: https://github.com/login/device" }
+        $hadPromptSetting = Test-Path Env:GH_PROMPT_DISABLED
+        $env:GH_PROMPT_DISABLED = '1'
+        try { & gh @ghArgs } finally { if (-not $hadPromptSetting) { Remove-Item Env:GH_PROMPT_DISABLED -ErrorAction SilentlyContinue } }
     }
     if ($script:SignedIn['gh']) {
         # Let git use the GitHub sign-in, so saving to GitHub never asks for a password.
