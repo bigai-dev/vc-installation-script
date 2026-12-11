@@ -1469,6 +1469,30 @@ mark_signed_in() {
     esac
 }
 
+# The real name of this Terminal window, like /dev/ttys003. The short name
+# /dev/tty means the same window, but Supabase's sign-in crashes when it is
+# handed that one on a Mac ("EINVAL: invalid argument, kqueue").
+sign_in_terminal() {
+    local t
+    t=$(ps -o tty= -p $$ 2>/dev/null | tr -d ' ')
+    case "$t" in
+        tty*) t="/dev/$t" ;;
+        *)    t="" ;;
+    esac
+    if [ -n "$t" ] && [ -c "$t" ] && { : >"$t"; } 2>/dev/null; then
+        printf '%s\n' "$t"
+    else
+        printf '/dev/tty\n'
+    fi
+}
+
+# Throw away anything already waiting in the keyboard queue (stray key presses,
+# or a late answer from the Terminal app itself), so the sign-in's first
+# question does not read it as the student's reply.
+flush_keyboard() {
+    /usr/bin/perl -MPOSIX -e 'open(my $t, "<", $ARGV[0]) or exit 0; POSIX::tcflush(fileno($t), POSIX::TCIFLUSH);' "$1" 2>/dev/null || true
+}
+
 # sign_in <tool> <Name> <number> <login command...>
 # The lines telling the student what to do are printed by the caller first.
 sign_in() {
@@ -1493,7 +1517,20 @@ sign_in() {
     echo ""
     # Straight to the real Terminal (not through the log), so the tool can
     # show its questions and read the keyboard.
-    "$@" </dev/tty >/dev/tty 2>&1 || true
+    local term started
+    term=$(sign_in_terminal)
+    flush_keyboard "$term"
+    started=$(date +%s)
+    "$@" <"$term" >"$term" 2>&1 || true
+    # A sign-in that gave up within a few seconds never got as far as the
+    # browser: it tripped over something at the start (seen with GitHub's
+    # first question on a slow Mac). Nothing is lost by asking once more.
+    if ! signed_in "$tool" && [ $(( $(date +%s) - started )) -lt 8 ]; then
+        info "That stopped before it began. Trying the $name sign-in once more..."
+        sleep 2
+        flush_keyboard "$term"
+        "$@" <"$term" >"$term" 2>&1 || true
+    fi
     echo ""
     if signed_in "$tool"; then
         ok "Signed in to $name"
