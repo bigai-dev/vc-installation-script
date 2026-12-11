@@ -23,7 +23,7 @@ three sign-ins. At the end Claude shows the student this list:
  Laptop: Windows
  1. Python       ✅
  2. Node.js      ✅
- 3. Git          ✅
+ 3. Git          ✅ name and email set
  4. GitHub       ✅ signed in
  5. Supabase     ✅ signed in
  6. Vercel       ✅ signed in

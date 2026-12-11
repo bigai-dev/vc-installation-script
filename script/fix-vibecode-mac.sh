@@ -1698,7 +1698,19 @@ build_result_list() {
     echo " Laptop: Mac"
     x=0; tool_ok python && x=1; result_line 1 "Python" "$x"
     x=0; tool_ok node && tool_ok npm && x=1; result_line 2 "Node.js" "$x"
-    x=0; tool_ok git && x=1; result_line 3 "Git" "$x"
+    # Git also needs a name and an email before the first save. The setup takes
+    # them from the GitHub account, so without the GitHub sign-in they are simply
+    # "not set yet" (the GitHub line already shows what is missing). Signed in
+    # to GitHub and still not set is a real problem, so that one is marked.
+    if ! tool_ok git; then
+        result_line 3 "Git" 0
+    elif [ -n "$(git config --global user.name 2>/dev/null)" ] && [ -n "$(git config --global user.email 2>/dev/null)" ]; then
+        result_line 3 "Git" 1 "name and email set"
+    elif [ "$SIGNED_gh" -eq 1 ]; then
+        result_line 3 "Git" 0 "name and email not set"
+    else
+        result_line 3 "Git" 1 "name and email not set yet"
+    fi
     result_signin_line 4 "GitHub" gh "$SIGNED_gh"
     result_signin_line 5 "Supabase" supabase "$SIGNED_supabase"
     result_signin_line 6 "Vercel" vercel "$SIGNED_vercel"
