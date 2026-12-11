@@ -9,7 +9,39 @@ Student prep guide → [VIBE_CODING_WORKSHOP_GUIDE.md](VIBE_CODING_WORKSHOP_GUID
 
 ---
 
-## Run it
+## How students run it now: Claude does it
+
+Students paste one message into Claude (it is in the prep handbook). Claude reads
+[CLAUDE_SETUP_GUIDE.md](CLAUDE_SETUP_GUIDE.md), downloads the same script as below,
+opens it in its own window, and helps the student through the permission pop-up and
+three sign-ins. At the end Claude shows the student this list:
+
+```
+==============================
+ VCA SETUP RESULT
+==============================
+ Laptop: Windows
+ 1. Python       ✅
+ 2. Node.js      ✅
+ 3. Git          ✅ name+email set
+ 4. GitHub       ✅ signed in
+ 5. Supabase     ✅ signed in
+ 6. Vercel       ✅ signed in
+ 7. Claude Code  ✅
+==============================
+```
+
+Every line ✅ → the student is ready and sends you nothing. Any line ❌ → the student
+sends you a picture of the list on WhatsApp, and that student needs you. (So a student
+you never hear from is either ready or has not started — the list can't tell you which.)
+
+The same list, plus versions, paths and notes,
+is saved on their laptop in the `vca-setup` folder inside their `VCA` folder
+(`vca-setup-result.txt`, `vca-setup-details.txt`).
+
+The way below is your backup, for when Claude can't do it.
+
+## Run it by hand
 
 **macOS** — open Terminal (Cmd+Space → type `Terminal` → Enter), paste this one line, press Enter:
 
@@ -17,14 +49,16 @@ Student prep guide → [VIBE_CODING_WORKSHOP_GUIDE.md](VIBE_CODING_WORKSHOP_GUID
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/bigai-dev/vc-installation-script/main/script/fix-vibecode-mac.sh)"
 ```
 
-**Windows** — on GitHub, green **Code** button → **Download ZIP** → **Extract All**. Open the `script` folder, right-click `run-fixer.bat` → **Run as administrator** → **Yes**.
+**Windows** — on GitHub, green **Code** button → **Download ZIP** → **Extract All**. Open the `script` folder and **double-click `run-fixer.bat`**. When Windows asks for permission, click **Yes** — a second window opens and closes by itself.
 
-Takes 5–10 min. When the final table is all green, the student runs the 5 commands it prints, then closes the window.
+> **Do not use "Run as administrator" any more** (Dec 2026). On laptops where that asks for another account's password or a PIN, everything was set up for the *wrong* Windows account and the student's own windows couldn't find the tools. The script now runs as the student and asks for permission by itself.
+
+Takes 10–30 min. Near the end the window walks the student through three sign-ins (GitHub, Supabase, Vercel — each opens the browser), then prints the **VCA SETUP RESULT** list.
 
 ---
 
 <details>
-<summary><b>Done = all green</b> — what the table means + sign-in steps</summary>
+<summary><b>Done = every line ✅</b> — what the table means + redoing a sign-in</summary>
 
 <br>
 
@@ -34,14 +68,12 @@ Takes 5–10 min. When the final table is all green, the student runs the 5 comm
 | `Skipped` | diagnose mode or skipped Claude Code |
 | `Failed` | read the `note:` line under the row, and any `Fix:` lines printed just above the table |
 
-Then the student signs in and sets their name:
+The script signs the student in by itself and takes git's name and email from their GitHub account. If a sign-in line says `not signed in`, **run the script again** — it skips what is done and only repeats the missing sign-in. Or do that one by hand:
 
 ```
 gh auth login          # GitHub.com → HTTPS → web browser, paste the code
-supabase login         # browser → Authorize
+supabase login         # browser → GitHub → type the code back into the window
 vercel login           # browser → GitHub
-git config --global user.name  "Their Name"
-git config --global user.email "their.email@gmail.com"
 ```
 
 Smoke test — every line must print a version (paste in the same window):
@@ -93,7 +125,10 @@ macOS: use `python3 --version` for the first line.
 | Mac: "This Mac runs macOS … need macOS 13.5 or newer" | System Settings → General → Software Update, install what's offered, re-run. If nothing newer is offered, the laptop is too old — borrow one. |
 | Mac: blocked / "unidentified developer" | Use the one-line method above — it never gets blocked. |
 | Mac: "no formula python@3.14" | `brew update`, then re-run. |
-| Windows: no admin popup | Their account isn't an admin — needs IT. |
+| Windows: no permission pop-up, or it asks for a password they don't know | Their account isn't an admin. The script carries on and reports what it could not install — that part needs whoever owns the laptop (or IT). |
+| Windows: "This window is running as a different Windows account" | It was started with **Run as administrator**. Close it and double-click `run-fixer.bat` the normal way. |
+| Windows: tools work in the script's window but **not in Claude or a new window** | The old "Run as administrator" problem (see above). Re-run the normal way — double-click. |
+| Windows: "running scripts is disabled on this system" for `npm` / `vercel` | The script fixes this for the student's account. If the laptop's organisation locks that setting, the tools still work inside Claude; in PowerShell type `npm.cmd` / `vercel.cmd` instead. Supabase is not affected (it is a real program file now). |
 | Windows: Avast/AVG flags a threat and removes **Version.dll** (Windows breaks) | Fixed in the script (Nov 2026) — Avast mistook the Supabase login for password theft. On a PC already hit: Avast → Menu → **Quarantine** → restore Version.dll (or use System Restore), then re-run the script **before** `supabase login`. |
 | Windows: Supabase says you're not logged in | Run `supabase login` once more — the login is now kept in a file (`%USERPROFILE%\.supabase\access-token`) instead of the Windows password store. |
 | Anything else | Close everything, open a fresh window, re-run. |

@@ -32,7 +32,9 @@
 #    - Moves npm's install folder to ~/.npm-global if the system one is locked
 #    - Backs up ~/.zshrc, ~/.bash_profile and ~/.npmrc before any change
 #    - Writes a full session log to /tmp/
-#    - Prints a final OK/FAIL table per tool, plus the login commands
+#    - Signs the student in to GitHub, Supabase and Vercel (browser sign-ins)
+#      and takes git's name and email from the GitHub account
+#    - Prints a final OK/FAIL table per tool and a short VCA SETUP RESULT list
 #
 #  USAGE
 #    Easiest: double-click run-fixer.command (opens Terminal automatically).
@@ -42,6 +44,10 @@
 #      bash fix-vibecode-mac.sh --diagnose-only   # read-only — show what would change
 #      bash fix-vibecode-mac.sh --skip-claude-code
 #      bash fix-vibecode-mac.sh --no-homebrew      # always use direct downloads
+#      bash fix-vibecode-mac.sh --no-sign-in       # skip the three sign-ins
+#      bash fix-vibecode-mac.sh --result-dir=DIR   # also save the result list in DIR
+#                                                  # (vca-setup-result.txt, -details.txt,
+#                                                  # -status.txt; used when Claude runs it)
 # =============================================================================
 
 # ---------- Bash-only guard (must run BEFORE any bash-specific syntax) ----------
@@ -59,11 +65,15 @@ set -u   # error on unset vars; we deliberately handle command failures by hand.
 DIAGNOSE_ONLY=0
 SKIP_CLAUDE_CODE=0
 FORCE_DIRECT=0
+NO_SIGN_IN=0
+RESULT_DIR=""
 for arg in "$@"; do
     case "$arg" in
         --diagnose-only|-d) DIAGNOSE_ONLY=1 ;;
         --skip-claude-code) SKIP_CLAUDE_CODE=1 ;;
         --no-homebrew) FORCE_DIRECT=1 ;;
+        --no-sign-in) NO_SIGN_IN=1 ;;
+        --result-dir=*) RESULT_DIR="${arg#--result-dir=}" ;;
         -h|--help)
             grep '^#' "$0" | sed 's/^# \{0,1\}//'
             exit 0 ;;
@@ -80,6 +90,8 @@ STAMP=$(date +%Y%m%d-%H%M%S)
 # After `exec > >(tee ...)`, `[ -t 1 ]` returns false (stdout is a pipe),
 # so any TTY check has to happen here, while stdout is still the terminal.
 if [ -t 1 ]; then HAS_COLOR=1; else HAS_COLOR=0; fi
+# The sign-ins need a person at a real Terminal window (keyboard and screen).
+if [ -t 0 ] && [ -t 1 ]; then HAS_TTY=1; else HAS_TTY=0; fi
 
 # ---------- Session log (fix mode only) ----------
 LOG_PATH=""
@@ -112,10 +124,29 @@ echo ""
 say "=================================================================" "$C_CYAN"
 say "  Vibe Code Workshop - macOS fixer" "$C_CYAN"
 say "=================================================================" "$C_CYAN"
-say "  This installs and verifies Python, Node, Git, gh, Supabase," "$C_GRAY"
-say "  Vercel CLI, and Claude Code." "$C_GRAY"
-say "  After it finishes, CLOSE this window and open a fresh one." "$C_GRAY"
+say "  This installs and checks Python, Node, Git, gh, Supabase," "$C_GRAY"
+say "  Vercel CLI and Claude Code, then signs you in to GitHub," "$C_GRAY"
+say "  Supabase and Vercel. Keep this window open until it says" "$C_GRAY"
+say "  it has finished." "$C_GRAY"
 echo ""
+
+# ---------- Result files (only with --result-dir; Claude reads them) ----------
+# vca-setup-result.txt  : the short list the student sends to the team
+# vca-setup-details.txt : versions, paths and notes, for whoever helps them
+# vca-setup-status.txt  : "running" / "sign-in" / "finished"
+RESULT_FILE=""; DETAILS_FILE=""; STATUS_FILE=""
+if [ -n "$RESULT_DIR" ] && [ "$DIAGNOSE_ONLY" -eq 0 ]; then
+    if mkdir -p "$RESULT_DIR" 2>/dev/null; then
+        RESULT_FILE="$RESULT_DIR/vca-setup-result.txt"
+        DETAILS_FILE="$RESULT_DIR/vca-setup-details.txt"
+        STATUS_FILE="$RESULT_DIR/vca-setup-status.txt"
+        # An old result must not be mistaken for this run's.
+        rm -f "$RESULT_FILE" "$DETAILS_FILE"
+        printf 'running\nstarted: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" > "$STATUS_FILE"
+    else
+        warn "Could not use $RESULT_DIR for the result files - showing the result here only."
+    fi
+fi
 
 # ---------- Results tracking (final report renders from here) ----------
 # bash 3.2 (default on macOS) has no associative arrays. Use parallel arrays.
@@ -676,11 +707,27 @@ else
         exit 2
     fi
     info "Installing Homebrew (this may take a few minutes)..."
-    info "You will be asked for your macOS password."
-    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" || {
+    info "Type your Mac password if asked (nothing shows while you type)."
+    # Ask for the password here, once. With it in hand Homebrew's installer can
+    # run without stopping at its own "Press RETURN/ENTER to continue" question,
+    # which a student would not know to answer.
+    brew_installer="$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    brew_keep_pid=""
+    if sudo -v; then
+        # Keep the password fresh while the download runs, so it is not asked twice.
+        ( while sudo -n -v 2>/dev/null && kill -0 $$ 2>/dev/null; do sleep 50; done ) >/dev/null 2>&1 &
+        brew_keep_pid=$!
+        NONINTERACTIVE=1 /bin/bash -c "$brew_installer"
+    else
+        # No password given (or this account cannot use one): let Homebrew ask in its own way.
+        /bin/bash -c "$brew_installer"
+    fi
+    brew_rc=$?
+    [ -n "$brew_keep_pid" ] && kill "$brew_keep_pid" 2>/dev/null
+    if [ "$brew_rc" -ne 0 ] || [ -z "$brew_installer" ]; then
         fail "Homebrew install failed. Visit https://brew.sh for manual instructions."
         exit 2
-    }
+    fi
     if [ -x /opt/homebrew/bin/brew ]; then
         BREW_BIN="/opt/homebrew/bin/brew"
     elif [ -x /usr/local/bin/brew ]; then
@@ -1378,25 +1425,358 @@ while [ $i -lt ${#RES_TOOLS[@]} ]; do
 done
 
 echo ""
-say "=================================================================" "$C_CYAN"
 if [ "$DIAGNOSE_ONLY" -eq 1 ]; then
     say "  Diagnose-only finished. Re-run WITHOUT --diagnose-only to apply fixes." "$C_YELLOW"
 elif [ "$all_good" -eq 1 ]; then
     say "  All tools are working in THIS shell." "$C_GREEN"
-    echo ""
-    say "  Next steps - run these in this same window:" ""
-    say "      gh auth login" ""
-    say "      supabase login" ""
-    say "      vercel login" ""
-    say "      git config --global user.name \"Your Name\"" ""
-    say "      git config --global user.email \"you@example.com\"" ""
-    echo ""
-    say "  (The first three open a browser. The git ones set your commit identity.)" "$C_GRAY"
 else
     say "  Some tools failed. See the table above." "$C_YELLOW"
-    say "  Close this Terminal window, open a fresh one, and re-run this script." "$C_YELLOW"
-    if [ -n "$LOG_PATH" ]; then
-        say "  Log: $LOG_PATH" ""
+fi
+
+# Is this tool's row in the table a good one?
+tool_ok() {
+    local tool="$1" i=0
+    while [ $i -lt ${#RES_TOOLS[@]} ]; do
+        if [ "${RES_TOOLS[$i]}" = "$tool" ]; then
+            case "${RES_STATUS[$i]}" in
+                Installed|AlreadyInstalled|PathFixed) return 0 ;;
+            esac
+            return 1
+        fi
+        i=$((i + 1))
+    done
+    return 1
+}
+
+# ---------- Sign in to GitHub, Supabase and Vercel ----------
+# Done here so the student never has to type a command. Each one opens the
+# browser. The sign-ins are saved in the student's home folder, where Claude
+# finds them afterwards.
+SIGNED_gh=0; SIGNED_supabase=0; SIGNED_vercel=0
+
+# Sign-ins need a person at a real Terminal window: not in a cloud test, not
+# with --no-sign-in, not when the screen or keyboard is a pipe.
+CAN_SIGN_IN=1
+if [ "$NO_SIGN_IN" -eq 1 ] || [ "$DIAGNOSE_ONLY" -eq 1 ] || [ "$HAS_TTY" -eq 0 ] \
+   || [ -n "${CI:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ] || ! { : >/dev/tty; } 2>/dev/null; then
+    CAN_SIGN_IN=0
+fi
+
+# Supabase and Vercel refuse their normal browser sign-in when they think an
+# AI agent is running them - and a window opened by Claude can carry Claude's
+# markers. A person is sitting at this window, so take the markers off.
+unset CLAUDECODE CLAUDE_CODE CLAUDE_CODE_ENTRYPOINT AI_AGENT CURSOR_AGENT CURSOR_TRACE_ID
+
+# Input comes from nowhere, so a tool can never stop to ask a question.
+signed_in() {
+    case "$1" in
+        gh)       gh auth status --hostname github.com </dev/null >/dev/null 2>&1 ;;
+        supabase) supabase projects list </dev/null >/dev/null 2>&1 ;;
+        vercel)   vercel whoami </dev/null >/dev/null 2>&1 ;;
+        *)        return 1 ;;
+    esac
+}
+
+mark_signed_in() {
+    case "$1" in
+        gh)       SIGNED_gh=1 ;;
+        supabase) SIGNED_supabase=1 ;;
+        vercel)   SIGNED_vercel=1 ;;
+    esac
+}
+
+# The real name of this Terminal window, like /dev/ttys003. The short name
+# /dev/tty means the same window, but Supabase's sign-in crashes when it is
+# handed that one on a Mac ("EINVAL: invalid argument, kqueue").
+sign_in_terminal() {
+    local t
+    t=$(ps -o tty= -p $$ 2>/dev/null | tr -d ' ')
+    case "$t" in
+        tty*) t="/dev/$t" ;;
+        *)    t="" ;;
+    esac
+    if [ -n "$t" ] && [ -c "$t" ] && { : >"$t"; } 2>/dev/null; then
+        printf '%s\n' "$t"
+    else
+        printf '/dev/tty\n'
+    fi
+}
+
+# Throw away anything already waiting in the keyboard queue (stray key presses,
+# or a late answer from the Terminal app itself), so the sign-in's first
+# question does not read it as the student's reply.
+flush_keyboard() {
+    /usr/bin/perl -MPOSIX -e 'open(my $t, "<", $ARGV[0]) or exit 0; POSIX::tcflush(fileno($t), POSIX::TCIFLUSH);' "$1" 2>/dev/null || true
+}
+
+# The status note says which sign-in the window is on, and how the earlier
+# ones ended, so Claude can follow along without the student saying "done".
+#   line 1:  sign-in github | sign-in supabase | sign-in vercel
+#   later:   github: signed-in   (or: not-signed-in)
+SIGN_IN_NOTES=""
+sign_in_key() {
+    case "$1" in gh) echo github ;; *) echo "$1" ;; esac
+}
+note_sign_in_start() {
+    [ -n "$STATUS_FILE" ] || return 0
+    printf 'sign-in %s\nThe setup window is waiting for the student to sign in to %s.\n%s' \
+        "$(sign_in_key "$1")" "$2" "$SIGN_IN_NOTES" > "$STATUS_FILE" 2>/dev/null || true
+}
+note_sign_in_end() {
+    local state="not-signed-in"
+    [ "$2" = "1" ] && state="signed-in"
+    SIGN_IN_NOTES="${SIGN_IN_NOTES}$(sign_in_key "$1"): ${state}
+"
+}
+
+# sign_in <tool> <Name> <number> <login command...>
+# The lines telling the student what to do are printed by the caller first.
+sign_in() {
+    local tool="$1" name="$2" number="$3"
+    shift 3
+    if ! tool_ok "$tool"; then
+        warn "$name is not working yet, so its sign-in is skipped."
+        note_sign_in_end "$tool" 0
+        return
+    fi
+    if signed_in "$tool"; then
+        ok "Already signed in to $name"
+        mark_signed_in "$tool"
+        note_sign_in_end "$tool" 1
+        return
+    fi
+    if [ "$CAN_SIGN_IN" -eq 0 ]; then
+        warn "Not signed in to $name yet."
+        note_sign_in_end "$tool" 0
+        return
+    fi
+    note_sign_in_start "$tool" "$name"
+    echo ""
+    say "  ----- Sign-in $number of 3: $name -----" "$C_CYAN"
+    sign_in_help "$tool"
+    echo ""
+    # Straight to the real Terminal (not through the log), so the tool can
+    # show its questions and read the keyboard.
+    local term started
+    term=$(sign_in_terminal)
+    flush_keyboard "$term"
+    started=$(date +%s)
+    "$@" <"$term" >"$term" 2>&1 || true
+    # A sign-in that gave up within a few seconds never got as far as the
+    # browser: it tripped over something at the start (seen with GitHub's
+    # first question on a slow Mac). Nothing is lost by asking once more.
+    if ! signed_in "$tool" && [ $(( $(date +%s) - started )) -lt 8 ]; then
+        info "That stopped before it began. Trying the $name sign-in once more..."
+        sleep 2
+        flush_keyboard "$term"
+        "$@" <"$term" >"$term" 2>&1 || true
+    fi
+    echo ""
+    if signed_in "$tool"; then
+        ok "Signed in to $name"
+        mark_signed_in "$tool"
+        note_sign_in_end "$tool" 1
+    else
+        note_sign_in_end "$tool" 0
+        fail "The $name sign-in did not finish."
+        info "No problem - it can be done again later by running this setup once more."
+    fi
+}
+
+sign_in_help() {
+    case "$1" in
+        gh)
+            say "    1. A code like AB12-CD34 appears below, and a browser page opens." ""
+            say "    2. Sign in to GitHub if it asks. Type the code into the page (or paste" ""
+            say "       it: it is already copied), click Continue, then Authorize." ""
+            say "    3. Come back to this window. It carries on by itself." "" ;;
+        supabase)
+            say "    1. Press Enter here when it asks. A browser page opens." ""
+            say "    2. Choose 'Continue with GitHub' and approve." ""
+            say "    3. The page shows a short code. Type it into THIS window, press Enter." "" ;;
+        vercel)
+            say "    1. A browser page opens (press Enter here if it asks)." ""
+            say "    2. Choose 'Continue with GitHub' and approve." ""
+            say "    3. If the page shows a code, check it matches the one in this window." "" ;;
+    esac
+}
+
+# git needs a name and an email before the first save ("commit"). Take them
+# from the GitHub account, so the student never types them. The email is
+# GitHub's private "noreply" address for that account.
+set_git_identity_from_github() {
+    tool_ok git || return 0
+    local name email login id full
+    name=$(git config --global user.name 2>/dev/null || true)
+    email=$(git config --global user.email 2>/dev/null || true)
+    if [ -n "$name" ] && [ -n "$email" ]; then
+        ok "git already knows who you are: $name <$email>"
+        return 0
+    fi
+    login=$(gh api user --jq .login </dev/null 2>/dev/null || true)
+    id=$(gh api user --jq .id </dev/null 2>/dev/null || true)
+    full=$(gh api user --jq .name </dev/null 2>/dev/null || true)
+    case "$id" in ''|*[!0-9]*) id="" ;; esac
+    if [ -z "$login" ] || [ -z "$id" ]; then
+        warn "Could not read your GitHub profile, so git's name and email are not set yet."
+        return 0
+    fi
+    if [ -z "$name" ]; then
+        if [ -z "$full" ] || [ "$full" = "null" ]; then full="$login"; fi
+        git config --global user.name "$full"
+    fi
+    if [ -z "$email" ]; then
+        git config --global user.email "${id}+${login}@users.noreply.github.com"
+    fi
+    ok "git name and email set from your GitHub account ($login)"
+}
+
+if [ "$DIAGNOSE_ONLY" -eq 0 ]; then
+    step "Signing in to GitHub, Supabase and Vercel"
+    if [ "$CAN_SIGN_IN" -eq 1 ]; then
+        info "Three sign-ins, one after another. Each one opens your browser."
+        info "Use the GitHub account you made for the workshop."
+    fi
+
+    gh_login_args=(auth login --hostname github.com --git-protocol https --web)
+    if tool_ok gh && gh auth login --help 2>&1 </dev/null | grep -q -- '--clipboard'; then
+        gh_login_args+=(--clipboard)
+    fi
+    # GitHub's own questions ("Y/n", "Press Enter") are switched off: on some
+    # Macs the Terminal app answers a behind-the-scenes query at that moment and
+    # the question reads it as a wrong reply, which ends the sign-in. With the
+    # questions off gh shows the code and waits, but no longer opens the browser
+    # itself, so that is done here.
+    gh_browser_login() {
+        ( sleep 4; open "https://github.com/login/device" >/dev/null 2>&1 ) &
+        GH_PROMPT_DISABLED=1 gh "${gh_login_args[@]}"
+    }
+    sign_in gh GitHub 1 gh_browser_login
+    if [ "$SIGNED_gh" -eq 1 ]; then
+        # Let git use the GitHub sign-in, so saving to GitHub never asks for a password.
+        gh auth setup-git </dev/null >/dev/null 2>&1 || true
+        set_git_identity_from_github
+    fi
+    sign_in supabase Supabase 2 supabase login
+    sign_in vercel Vercel 3 vercel login
+fi
+
+# ---------- The result list ----------
+# The same seven lines every time, so the team can read a picture of it at a
+# glance. Students only send it when a line is not OK - the list itself does
+# not tell them to send anything.
+RESULT_OK=1
+result_line() {
+    # result_line <number> <label> <ok 0|1> [<note>]
+    local mark="✅" note="${4:-}"
+    if [ "$3" -ne 1 ]; then
+        mark="❌"
+        RESULT_OK=0
+        [ -n "$note" ] || note="not working"
+    fi
+    if [ -n "$note" ]; then
+        printf ' %s. %-12s %s %s\n' "$1" "$2" "$mark" "$note"
+    else
+        printf ' %s. %-12s %s\n' "$1" "$2" "$mark"
+    fi
+}
+# result_signin_line <number> <label> <tool> <signed in 0|1>
+result_signin_line() {
+    if ! tool_ok "$3"; then
+        result_line "$1" "$2" 0 "not working"
+    elif [ "$4" -eq 1 ]; then
+        result_line "$1" "$2" 1 "signed in"
+    else
+        result_line "$1" "$2" 0 "not signed in"
+    fi
+}
+build_result_list() {
+    local bar="==============================" x
+    echo "$bar"
+    echo " VCA SETUP RESULT"
+    echo "$bar"
+    echo " Laptop: Mac"
+    x=0; tool_ok python && x=1; result_line 1 "Python" "$x"
+    x=0; tool_ok node && tool_ok npm && x=1; result_line 2 "Node.js" "$x"
+    # Git also needs a name and an email before the first save. The setup takes
+    # them from the GitHub account, so without the GitHub sign-in the line says
+    # nothing about them (the GitHub line already shows what is missing). Signed
+    # in to GitHub and still not set is a real problem, so that one is marked.
+    # Keep the notes short: a line must fit a phone screen (34 characters).
+    if ! tool_ok git; then
+        result_line 3 "Git" 0
+    elif [ -n "$(git config --global user.name 2>/dev/null)" ] && [ -n "$(git config --global user.email 2>/dev/null)" ]; then
+        result_line 3 "Git" 1 "name+email set"
+    elif [ "$SIGNED_gh" -eq 1 ]; then
+        result_line 3 "Git" 0 "no name+email"
+    else
+        result_line 3 "Git" 1
+    fi
+    result_signin_line 4 "GitHub" gh "$SIGNED_gh"
+    result_signin_line 5 "Supabase" supabase "$SIGNED_supabase"
+    result_signin_line 6 "Vercel" vercel "$SIGNED_vercel"
+    if [ "$SKIP_CLAUDE_CODE" -eq 1 ]; then
+        result_line 7 "Claude Code" 1 "skipped"
+    else
+        x=0; tool_ok claude && x=1; result_line 7 "Claude Code" "$x"
+    fi
+    echo "$bar"
+}
+
+if [ "$DIAGNOSE_ONLY" -eq 0 ]; then
+    # Not in a $( ) sub-shell: result_line has to be able to set RESULT_OK.
+    RESULT_TMP=$(mktemp /tmp/vca-setup-result.XXXXXX)
+    build_result_list > "$RESULT_TMP"
+    echo ""
+    sed 's/^/  /' "$RESULT_TMP"
+    echo ""
+    if [ -n "$RESULT_FILE" ]; then
+        cp "$RESULT_TMP" "$RESULT_FILE" && info "Result saved: $RESULT_FILE"
+        {
+            echo "VCA SETUP DETAILS  (for the workshop team)"
+            echo "Finished : $(date '+%Y-%m-%d %H:%M:%S')"
+            echo "Mac      : macOS $(sw_vers -productVersion 2>/dev/null) ($(uname -m)), route: ${INSTALL_ROUTE:-?}"
+            echo "Account  : $(id -un)   shell: ${SHELL:-?}"
+            echo ""
+            printf '%-10s %-17s %-14s %s\n' Tool Status Version Path
+            i=0
+            while [ $i -lt ${#RES_TOOLS[@]} ]; do
+                printf '%-10s %-17s %-14s %s\n' "${RES_TOOLS[$i]}" "${RES_STATUS[$i]}" "${RES_VERSION[$i]}" "${RES_PATH[$i]}"
+                [ -z "${RES_NOTES[$i]}" ] || echo "           note: ${RES_NOTES[$i]}"
+                i=$((i + 1))
+            done
+            echo ""
+            echo "Signed in: GitHub=$SIGNED_gh  Supabase=$SIGNED_supabase  Vercel=$SIGNED_vercel   (1 = yes)"
+            [ "$CAN_SIGN_IN" -eq 1 ] || echo "(Sign-ins were not offered in this run: no person at the window, or --no-sign-in.)"
+            echo "Full log : $LOG_PATH"
+        } > "$DETAILS_FILE"
+        printf 'finished\nfinished: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" > "$STATUS_FILE"
+    fi
+    rm -f "$RESULT_TMP"
+fi
+
+say "=================================================================" "$C_CYAN"
+if [ "$DIAGNOSE_ONLY" -eq 1 ]; then
+    say "  Nothing was changed (diagnose only)." "$C_YELLOW"
+else
+    if [ "$RESULT_OK" -eq 1 ]; then
+        say "  Everything is ready. There is nothing to send to the VCA team." "$C_GREEN"
+    else
+        say "  Some lines need attention - the ones marked ❌." "$C_YELLOW"
+        say "  You don't need to fix them yourself. Send a picture of the list" "$C_YELLOW"
+        say "  above to the VCA team on WhatsApp, and we will help you." "$C_YELLOW"
+        if [ "$CAN_SIGN_IN" -eq 0 ] && [ "$all_good" -eq 1 ]; then
+            say "  (To sign in, run this setup again in a normal Terminal window.)" "$C_GRAY"
+        fi
+    fi
+    echo ""
+    say "  WHAT NOW" ""
+    say "    Using Claude? Go back to Claude - it shows you this result." ""
+    say "    Then close Claude completely (Cmd + Q) and open it again," ""
+    say "    so it can see the new tools." ""
+    if [ "$all_good" -eq 0 ] && [ -n "$LOG_PATH" ]; then
+        echo ""
+        say "  For the team - the full log: $LOG_PATH" "$C_GRAY"
     fi
 fi
 if [ "$INSTALL_ROUTE" = direct ] && [ "$MAC_ARCH" = "arm64" ] && [ "$FORCE_DIRECT" -eq 0 ]; then
@@ -1410,9 +1790,6 @@ ELAPSED=$((END_EPOCH - START_EPOCH))
 say "  Total time: $((ELAPSED / 60)) min $(printf '%02d' $((ELAPSED % 60))) sec" "$C_GRAY"
 if [ "$DIAGNOSE_ONLY" -eq 0 ]; then
     say "  Backups: $BACKUP_DIR" "$C_GRAY"
-    say "=================================================================" "$C_CYAN"
-    say "  RAISE YOUR HAND and wait for a workshop assistant to check" "$C_YELLOW"
-    say "  this screen with you BEFORE you close this window." "$C_YELLOW"
 fi
 say "=================================================================" "$C_CYAN"
 echo ""

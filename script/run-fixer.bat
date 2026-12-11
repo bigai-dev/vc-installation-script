@@ -9,13 +9,20 @@ REM  Origin ID: VCA-2026-09-A7F3C8
 REM ============================================================
 REM  Vibe Code Workshop - One-Click Fixer
 REM  Double-click this file. That's it.
+REM  (Do NOT use "Run as administrator" - see below.)
+REM
+REM  run-fixer.bat /auto   starts straight away, without the
+REM                        "press any key to start" pause. Used by
+REM                        claude-setup.bat (the file Claude opens).
 REM ============================================================
 
-title Vibe Code Workshop Fixer
+title Vibe Coding Academy - Setup
 setlocal EnableExtensions
 
 set "SCRIPT_DIR=%~dp0"
 set "PS_SCRIPT=%SCRIPT_DIR%fix-vibecode.ps1"
+set "AUTO=0"
+if /i "%~1"=="/auto" set "AUTO=1"
 
 REM --- Build a log file path (tolerant of weird date/time formats) ---
 set "STAMP=%date:/=-%_%time::=-%"
@@ -23,45 +30,43 @@ set "STAMP=%STAMP: =0%"
 set "STAMP=%STAMP:.=-%"
 set "LOG_FILE=%TEMP%\fix-vibecode-bat-%STAMP%.log"
 
-echo [%date% %time%] run-fixer.bat started >> "%LOG_FILE%"
+echo [%date% %time%] run-fixer.bat started (auto=%AUTO%) >> "%LOG_FILE%"
 echo [%date% %time%] cwd=%cd% >> "%LOG_FILE%"
 echo [%date% %time%] script_dir=%SCRIPT_DIR% >> "%LOG_FILE%"
 
-REM --- Admin check ---
-REM Use fsutil (requires admin) instead of 'net session' because the Server
-REM service is disabled in Windows Sandbox, which makes 'net session' fail
-REM even when running as admin -> infinite elevation loop -> window flashes
-REM closed. fsutil has no service dependency and works everywhere.
-fsutil dirty query %systemdrive% >nul 2>&1
-if errorlevel 1 goto :needs_admin
-
-echo [%date% %time%] running as admin >> "%LOG_FILE%"
+REM --- No "Run as administrator" here, on purpose ---
+REM This window must be the student's OWN Windows account: the tools, the
+REM PATH and the sign-ins are personal, and an Administrator window can be a
+REM different account (another password, or a PIN / fingerprint on Windows 11).
+REM The PowerShell script asks Windows for permission by itself, once, only
+REM for the tools that install for the whole PC.
 cd /d "%SCRIPT_DIR%"
 
 echo.
 echo  =================================================================
-echo    Vibe Code Workshop - One-Click Fixer
+echo    Vibe Coding Academy - Workshop Setup
 echo  =================================================================
 echo.
-echo   This will install / verify all the workshop tools:
+echo   This installs and checks all the workshop tools:
 echo     Python 3.14, Node.js LTS, Git, GitHub CLI (gh),
-echo     Supabase CLI, Vercel CLI, and Claude Code.
+echo     Supabase CLI, Vercel CLI, and Claude Code,
+echo   then signs you in to GitHub, Supabase and Vercel.
 echo.
-echo   Your current PATH is backed up first to:
-echo     %USERPROFILE%\path-backups\
+echo   WHAT YOU WILL SEE
+echo     1. A Windows pop-up asking for permission  - click YES.
+echo        A second window opens and closes by itself.
+echo     2. Three sign-ins, one after another. Each opens your browser.
+echo     3. A short result list at the end.
 echo.
-echo   Total time: 5-10 minutes.
-echo.
-echo   This window WILL stay open until you press a key at the end,
-echo   even if something fails.
-echo.
-echo   Log file (.bat side): %LOG_FILE%
+echo   Time: 10-30 minutes. Keep this window open.
 echo.
 echo  =================================================================
 echo.
+if "%AUTO%"=="1" goto :run
 echo  Press any key to start, or close the window to cancel.
 pause >nul
 
+:run
 if not exist "%PS_SCRIPT%" goto :ps_missing
 
 echo [%date% %time%] launching: powershell -ExecutionPolicy Bypass -File %PS_SCRIPT% >> "%LOG_FILE%"
@@ -69,70 +74,50 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%PS_SCRIPT%"
 set "EXIT_CODE=%errorLevel%"
 echo [%date% %time%] PowerShell exited with code %EXIT_CODE% >> "%LOG_FILE%"
 
+if "%EXIT_CODE%"=="3" goto :wrong_account
+
 echo.
 echo  =================================================================
-if "%EXIT_CODE%"=="0" (echo    Fixer finished successfully.) else (echo    Fixer finished with errors. Exit code: %EXIT_CODE%)
+if "%EXIT_CODE%"=="0" (echo    Setup has finished.) else (echo    Setup stopped early. Exit code: %EXIT_CODE%)
 echo  =================================================================
 echo.
-echo    Check the table above for the per-tool result.
+echo    Using Claude? Go back to Claude now - it shows you the result.
 echo.
-echo    If everything looks green, sign in to each service:
-echo        gh auth login
-echo        supabase login
-echo        vercel login
+echo    Not using Claude? Look at the VCA SETUP RESULT list above.
+echo    Every line [OK] - you are ready, nothing to send.
+echo    Any line [X] - send a picture of the list to the VCA team
+echo    on WhatsApp, and we will help you.
 echo.
-echo    Log files:
+echo    Log files (for the team):
 echo      .bat side: %LOG_FILE%
 echo      .ps1 side: see "Session log:" line above in %%TEMP%%
 echo.
 echo  =================================================================
-echo    RAISE YOUR HAND and wait for a workshop assistant to check
-echo    this screen with you BEFORE you close this window.
-echo  =================================================================
 echo.
 echo  Press any key to close this window...
 pause >nul
-endlocal
-exit /b %EXIT_CODE%
+endlocal & exit /b %EXIT_CODE%
 
 
-:needs_admin
-echo [%date% %time%] not admin, requesting elevation >> "%LOG_FILE%"
+:wrong_account
 echo.
 echo  ==================================================================
-echo   This script needs Administrator access to install Node, Git, etc.
+echo   This window was opened as a DIFFERENT Windows account
+echo   (it was started with "Run as administrator").
 echo  ==================================================================
 echo.
-echo   A Windows UAC popup will appear next. CLICK YES to continue.
+echo   Nothing was changed.
 echo.
-echo   If you don't see a popup, or you click NO, the install cannot
-echo   proceed. A new Administrator window will open instead of this one.
-echo.
-timeout /t 4 /nobreak >nul
-
-powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs" 2>>"%LOG_FILE%"
-if errorlevel 1 goto :elevation_failed
-endlocal
-exit /b
-
-
-:elevation_failed
-echo.
-echo  ==================================================================
-echo   ERROR: could not start an Administrator window.
-echo  ==================================================================
-echo.
-echo   Possible causes:
-echo     - You clicked NO on the UAC popup
-echo     - Your account is not allowed to run as Administrator
-echo     - Your organization has restricted UAC
+echo   WHAT TO DO
+echo     1. Close this window.
+echo     2. Double-click run-fixer.bat the normal way.
+echo        Do NOT right-click and choose "Run as administrator".
 echo.
 echo   Log file: %LOG_FILE%
 echo.
 echo  Press any key to close this window...
 pause >nul
-endlocal
-exit /b 1
+endlocal & exit /b 3
 
 
 :ps_missing
