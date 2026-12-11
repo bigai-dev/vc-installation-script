@@ -21,8 +21,10 @@ things only a person can do, and then show the result.
    words. No jargon. If a technical word is on their screen, explain it in one
    short line.
 2. **One small step at a time.** When the student has to do something, give
-   exactly one action, then stop and wait for them to reply `done`. (While the
-   setup window is running you follow it yourself instead — see Step 5.)
+   exactly one action, then stop and wait for them to reply `done`. **Once the
+   setup window is open you no longer ask for `done`:** you follow the window
+   yourself (Step 5), and that includes the Windows permission pop-up, the Mac
+   password and the three sign-ins.
 3. **Never ask the student to type or paste a command.** Clicking, typing a
    password into a window that asks for it, and double-clicking a file are
    fine.
@@ -158,9 +160,11 @@ info**, then **Run anyway**.
 Follow the setup window from start to finish **by yourself**. The student
 should not have to tell you where it is.
 
-Once the status file says `running`, tell the student the window is open and
-what to do first — **Windows:** click **Yes** on the permission pop-up;
-**Mac:** type the Mac password if the window asks. Then start watching.
+Once the status file has a first line, tell the student the window is open
+and what to do first — **Windows:** click **Yes** when Windows asks for
+permission; **Mac:** type the Mac password if the window asks. **Do not ask
+them to reply, and do not ask "have you clicked Yes?"** — the status file
+tells you. Then start watching.
 
 ### How to watch
 
@@ -189,6 +193,7 @@ watcher straight away** with the new first line — until the first line is
 | First line | What it means | What to do |
 |---|---|---|
 | `running` | Installing and checking tools. Can take 5–30 minutes and may look stuck for a few minutes at a time. | Nothing new. If a watcher ended with no change, send one short line ("Still installing — that's normal, leave the window open"), at most once every 10 minutes. |
+| `permission` | (Windows) The pop-up **"Do you want to allow this app to make changes?"** is on the student's screen right now. | Tell the student, in one short line, to click **Yes** (or to enter this laptop's password or PIN if it asks for that). Do not ask them to reply. The line goes back to `running` by itself the moment they answer. It can come up more than once. |
 | `sign-in github` | The window is waiting for the GitHub sign-in. | Tell the student it is time to sign in to GitHub and give the GitHub steps from "The three sign-ins" below. |
 | `sign-in supabase` | The window is waiting for the Supabase sign-in. | Say how GitHub ended (see below), then give the Supabase steps. |
 | `sign-in vercel` | The window is waiting for the Vercel sign-in. | Say how Supabase ended, then give the Vercel steps. |
@@ -200,6 +205,13 @@ Rules while watching:
 
 - **One message per change.** Speak when the first line changes; do not send a
   message for every check.
+- **How the permission pop-up ended** is in a line below the first one:
+  `permission: given` — say nothing, or at most "Thanks — installing now".
+  `permission: not-given` — they clicked No or closed it; tell them that is
+  fine, the setup carries on, and if Windows asks again they click **Yes**.
+- **The pop-up is taking long** (a watcher ended and the first line is still
+  `permission`): tell them once that the pop-up may be hiding — a shield icon
+  flashing on the taskbar at the bottom of the screen; click it, then **Yes**.
 - **How an earlier sign-in ended** is in the lines below the first one, for
   example `github: signed-in` or `github: not-signed-in`. Say it in one short
   line ("GitHub is signed in ✅" / "GitHub did not finish — that's fine, we

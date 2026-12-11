@@ -347,6 +347,26 @@ if (-not $DiagnoseOnly -and -not $MachineToolsOnly) {
     Write-TextFile $script:StatusFile "running`r`nstarted: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')`r`n" | Out-Null
 }
 
+# While Windows shows its "Do you want to allow this app to make changes?"
+# pop-up, the first line of the status note says "permission". It goes back
+# to "running" as soon as the student has answered, with how they answered
+# underneath. So Claude can see it by itself - nobody has to type "done".
+#   line 1:  permission            (the pop-up is on screen)
+#   line 1:  running               (answered)
+#   later:   permission: given     (or: not-given)
+$script:PermissionNotes = ''
+function Write-PermissionAsk {
+    if ($DiagnoseOnly -or $MachineToolsOnly) { return }
+    $text = "permission`r`nWindows is asking the student: 'Do you want to allow this app to make changes?' They click Yes.`r`n$($script:PermissionNotes)"
+    Write-TextFile $script:StatusFile $text | Out-Null
+}
+function Write-PermissionAnswer([bool]$Given) {
+    if ($DiagnoseOnly -or $MachineToolsOnly) { return }
+    $state = if ($Given) { 'given' } else { 'not-given' }
+    $script:PermissionNotes += "permission: $state`r`n"
+    Write-TextFile $script:StatusFile "running`r`n$($script:PermissionNotes)" | Out-Null
+}
+
 # ---------- PATH helpers ----------
 function Get-UserPath {
     $raw = [Environment]::GetEnvironmentVariable("Path","User")
@@ -406,12 +426,15 @@ function Install-Chocolatey {
         $bootstrap = "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; " +
                      "Invoke-Expression ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))"
         $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($bootstrap))
+        Write-PermissionAsk
         try {
             $p = Start-Process -FilePath $script:WindowsPowerShell -Verb RunAs -PassThru -ErrorAction Stop `
                 -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded)
+            Write-PermissionAnswer $true
             $null = $p.Handle
             $p.WaitForExit()
         } catch {
+            Write-PermissionAnswer $false
             Fail "Windows did not give permission to install Chocolatey: $($_.Exception.Message)"
             return $false
         }
@@ -469,12 +492,15 @@ function Invoke-PackageInstall {
             # Chocolatey installs for the whole PC and needs Administrator; this
             # window runs as the student. Run just this install with permission.
             Info "Windows will ask for permission - click Yes."
+            Write-PermissionAsk
             try {
                 $p = Start-Process -FilePath $chocoExe -Verb RunAs -PassThru -ErrorAction Stop -ArgumentList $chocoArgs
+                Write-PermissionAnswer $true
                 $null = $p.Handle
                 $p.WaitForExit()
                 $global:LASTEXITCODE = $p.ExitCode
             } catch {
+                Write-PermissionAnswer $false
                 Fail "Windows did not give permission: $($_.Exception.Message)"
                 $global:LASTEXITCODE = 1
             }
@@ -644,11 +670,14 @@ exit $code
         $adminCommand = $adminCommand.Replace('__SRC__', (& $lit $PSCommandPath)).Replace('__HASH__', (& $lit $script:SelfHash)).Replace('__TOOLS__', (& $lit ($missingTools -join ','))).Replace('__SID__', (& $lit $script:MySid)).Replace('__DIR__', (& $lit $ResultDir))
         $encodedAdmin = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($adminCommand))
         $child = $null
+        Write-PermissionAsk
         try {
             if (-not $script:SelfHash) { throw 'this setup file could not be read to check it' }
             $child = Start-Process -FilePath $script:WindowsPowerShell -Verb RunAs -PassThru -ErrorAction Stop `
                 -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encodedAdmin)
+            Write-PermissionAnswer $true
         } catch {
+            Write-PermissionAnswer $false
             Warn "Windows permission was not given ($($_.Exception.Message))."
             Warn "Carrying on without it - Windows may ask again for each tool."
         }
