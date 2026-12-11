@@ -1493,6 +1493,26 @@ flush_keyboard() {
     /usr/bin/perl -MPOSIX -e 'open(my $t, "<", $ARGV[0]) or exit 0; POSIX::tcflush(fileno($t), POSIX::TCIFLUSH);' "$1" 2>/dev/null || true
 }
 
+# The status note says which sign-in the window is on, and how the earlier
+# ones ended, so Claude can follow along without the student saying "done".
+#   line 1:  sign-in github | sign-in supabase | sign-in vercel
+#   later:   github: signed-in   (or: not-signed-in)
+SIGN_IN_NOTES=""
+sign_in_key() {
+    case "$1" in gh) echo github ;; *) echo "$1" ;; esac
+}
+note_sign_in_start() {
+    [ -n "$STATUS_FILE" ] || return 0
+    printf 'sign-in %s\nThe setup window is waiting for the student to sign in to %s.\n%s' \
+        "$(sign_in_key "$1")" "$2" "$SIGN_IN_NOTES" > "$STATUS_FILE" 2>/dev/null || true
+}
+note_sign_in_end() {
+    local state="not-signed-in"
+    [ "$2" = "1" ] && state="signed-in"
+    SIGN_IN_NOTES="${SIGN_IN_NOTES}$(sign_in_key "$1"): ${state}
+"
+}
+
 # sign_in <tool> <Name> <number> <login command...>
 # The lines telling the student what to do are printed by the caller first.
 sign_in() {
@@ -1500,17 +1520,21 @@ sign_in() {
     shift 3
     if ! tool_ok "$tool"; then
         warn "$name is not working yet, so its sign-in is skipped."
+        note_sign_in_end "$tool" 0
         return
     fi
     if signed_in "$tool"; then
         ok "Already signed in to $name"
         mark_signed_in "$tool"
+        note_sign_in_end "$tool" 1
         return
     fi
     if [ "$CAN_SIGN_IN" -eq 0 ]; then
         warn "Not signed in to $name yet."
+        note_sign_in_end "$tool" 0
         return
     fi
+    note_sign_in_start "$tool" "$name"
     echo ""
     say "  ----- Sign-in $number of 3: $name -----" "$C_CYAN"
     sign_in_help "$tool"
@@ -1535,7 +1559,9 @@ sign_in() {
     if signed_in "$tool"; then
         ok "Signed in to $name"
         mark_signed_in "$tool"
+        note_sign_in_end "$tool" 1
     else
+        note_sign_in_end "$tool" 0
         fail "The $name sign-in did not finish."
         info "No problem - it can be done again later by running this setup once more."
     fi
@@ -1594,9 +1620,6 @@ if [ "$DIAGNOSE_ONLY" -eq 0 ]; then
     if [ "$CAN_SIGN_IN" -eq 1 ]; then
         info "Three sign-ins, one after another. Each one opens your browser."
         info "Use the GitHub account you made for the workshop."
-        if [ -n "$STATUS_FILE" ]; then
-            printf 'sign-in\nThe setup window is waiting for the student to sign in.\n' > "$STATUS_FILE"
-        fi
     fi
 
     gh_login_args=(auth login --hostname github.com --git-protocol https --web)

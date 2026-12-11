@@ -21,7 +21,8 @@ things only a person can do, and then show the result.
    words. No jargon. If a technical word is on their screen, explain it in one
    short line.
 2. **One small step at a time.** When the student has to do something, give
-   exactly one action, then stop and wait for them to reply `done`.
+   exactly one action, then stop and wait for them to reply `done`. (While the
+   setup window is running you follow it yourself instead — see Step 5.)
 3. **Never ask the student to type or paste a command.** Clicking, typing a
    password into a window that asks for it, and double-clicking a file are
    fine.
@@ -154,37 +155,78 @@ info**, then **Run anyway**.
 
 ## Step 5 — Stay with the student while it runs
 
-Once the status file says `running`:
+Follow the setup window from start to finish **by yourself**. The student
+should not have to tell you where it is.
 
-1. Tell the student the window is open and what to do first — **Windows:**
-   click **Yes** on the permission pop-up; **Mac:** type the Mac password if
-   the window asks.
-2. Keep checking `vca-setup-status.txt` for the next few minutes (about once
-   every 30–60 seconds, quietly — do not send a message for every check).
-3. When the first line changes, tell the student once:
+Once the status file says `running`, tell the student the window is open and
+what to do first — **Windows:** click **Yes** on the permission pop-up;
+**Mac:** type the Mac password if the window asks. Then start watching.
 
-| First line | What it means | What to tell the student |
+### How to watch
+
+The first line of `vca-setup-status.txt` says where the setup is. Run a
+**watcher**: one command that waits until that first line changes, then prints
+the file and ends. Start it as a **background command** (the kind that wakes
+you when it ends), so you can still answer the student while it waits. If you
+have no background option, run it as a normal command with the longest time
+limit you are allowed.
+
+Mac, or Git Bash on Windows:
+```
+cd "<setup folder>" && i=0; while [ $i -lt 270 ] && [ "$(head -1 vca-setup-status.txt 2>/dev/null | tr -d '\r')" = "<first line you last saw>" ]; do sleep 2; i=$((i+1)); done; cat vca-setup-status.txt
+```
+
+Windows PowerShell:
+```
+Set-Location '<setup folder>'; $i = 0; while ($i -lt 270 -and "$(Get-Content vca-setup-status.txt -TotalCount 1 -ErrorAction SilentlyContinue)".Trim() -eq '<first line you last saw>') { Start-Sleep -Seconds 2; $i++ }; Get-Content vca-setup-status.txt
+```
+
+A watcher ends by itself after about 9 minutes even if nothing changed. Each
+time one ends, act on what it printed (table below), then **start the next
+watcher straight away** with the new first line — until the first line is
+`finished`, `wrong-account` or `missing-script`.
+
+| First line | What it means | What to do |
 |---|---|---|
-| `running` | Installing and checking tools. Can take 5–20 minutes and may look stuck for a few minutes at a time. | Nothing new. Leave the window open. |
-| `sign-in` | The window is waiting for the student to sign in. | See "The three sign-ins" below. |
-| `finished` | Done. | Go to Step 6. |
+| `running` | Installing and checking tools. Can take 5–30 minutes and may look stuck for a few minutes at a time. | Nothing new. If a watcher ended with no change, send one short line ("Still installing — that's normal, leave the window open"), at most once every 10 minutes. |
+| `sign-in github` | The window is waiting for the GitHub sign-in. | Tell the student it is time to sign in to GitHub and give the GitHub steps from "The three sign-ins" below. |
+| `sign-in supabase` | The window is waiting for the Supabase sign-in. | Say how GitHub ended (see below), then give the Supabase steps. |
+| `sign-in vercel` | The window is waiting for the Vercel sign-in. | Say how Supabase ended, then give the Vercel steps. |
+| `finished` | Done. | Go to Step 6 straight away. Do not wait for the student. |
 | `wrong-account` | (Windows) It was opened with "Run as administrator" under a different account. Nothing was changed. | Ask them to close that window, then open the setup again with Step 4 — the normal way. |
 | `missing-script` | A setup file is missing. | Repeat Step 2, then Step 4. |
 
-4. If it is still `running` after about 5 minutes of checking, stop checking.
-   Tell the student: the setup is still working; when the window asks you to
-   sign in, follow the steps on the window; **reply `done` when the window
-   says "This window has finished"**. Then wait for their reply.
-5. When the student replies, read the status file again. If it is not
-   `finished`, tell them where it is (still installing / waiting for a
-   sign-in) and ask them to look at the setup window, then reply `done` again
-   when it has finished.
+Rules while watching:
+
+- **One message per change.** Speak when the first line changes; do not send a
+  message for every check.
+- **How an earlier sign-in ended** is in the lines below the first one, for
+  example `github: signed-in` or `github: not-signed-in`. Say it in one short
+  line ("GitHub is signed in ✅" / "GitHub did not finish — that's fine, we
+  carry on"). A sign-in that was already done before is skipped by the window,
+  so you may never see its `sign-in …` line; that is normal.
+- **A sign-in is taking long** (a watcher ended and the first line is still
+  the same `sign-in …`): ask once, gently, whether they are stuck and offer to
+  explain the steps again. After that stay quiet and keep watching.
+- **If the student writes to you** while a watcher is running, answer them and
+  leave the watcher running.
+- **Rule 2 still holds for things only the student can do:** give one action
+  at a time. You just do not need a `done` to notice that the window moved on.
+- **Safety net.** If your watchers stop working, or nothing has changed for 45
+  minutes, tell the student: when the window says **"This window has
+  finished"**, reply `done`. When they reply, read the status file and carry
+  on from the table. A `done` from the student at any time means the same:
+  read the status file and act on it.
+- An older setup file may write just `sign-in` as the first line. Then give
+  the steps for all three sign-ins in one message and keep watching for
+  `finished`.
 
 ### The three sign-ins
 
-The setup window prints the exact steps each time. Explain them only if the
-student asks or seems stuck. All typing happens **in the setup window or the
-browser, not in this chat.**
+The setup window prints the exact steps each time. Give the student the steps
+for **one sign-in at a time**, when the status file says that sign-in has
+started. All typing happens **in the setup window or the browser, not in this
+chat.**
 
 - **GitHub:** a code like `AB12-CD34` appears in the window and a browser page
   opens. On Windows the window may first ask a Y/n question and then to press

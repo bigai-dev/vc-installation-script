@@ -1665,21 +1665,40 @@ function Test-SignedIn([string]$Tool) {
     }
 }
 
+# The status note says which sign-in the window is on, and how the earlier
+# ones ended, so Claude can follow along without the student saying "done".
+#   line 1:  sign-in github | sign-in supabase | sign-in vercel
+#   later:   github: signed-in   (or: not-signed-in)
+$script:SignInNotes = ''
+function Get-SignInKey([string]$Tool) { if ($Tool -eq 'gh') { 'github' } else { $Tool } }
+function Write-SignInStart([string]$Tool, [string]$Name) {
+    $text = "sign-in $(Get-SignInKey $Tool)`r`nThe setup window is waiting for the student to sign in to $Name.`r`n$($script:SignInNotes)"
+    Write-TextFile $script:StatusFile $text | Out-Null
+}
+function Add-SignInEnd([string]$Tool, [bool]$Done) {
+    $state = if ($Done) { 'signed-in' } else { 'not-signed-in' }
+    $script:SignInNotes += "$(Get-SignInKey $Tool): $state`r`n"
+}
+
 function Invoke-SignIn {
     param([string]$Tool, [string]$Name, [int]$Number, [string[]]$Lines, [scriptblock]$Login)
     if (-not (Test-ToolOk $Tool)) {
         Warn "$Name is not working yet, so its sign-in is skipped."
+        Add-SignInEnd $Tool $false
         return
     }
     if (Test-SignedIn $Tool) {
         OK "Already signed in to $Name"
         $script:SignedIn[$Tool] = $true
+        Add-SignInEnd $Tool $true
         return
     }
     if (-not $script:CanSignIn) {
         Warn "Not signed in to $Name yet."
+        Add-SignInEnd $Tool $false
         return
     }
+    Write-SignInStart $Tool $Name
     Write-Host ""
     Say "  ----- Sign-in $Number of 3: $Name -----" Cyan
     foreach ($l in $Lines) { Say "    $l" White }
@@ -1689,7 +1708,9 @@ function Invoke-SignIn {
     if (Test-SignedIn $Tool) {
         OK "Signed in to $Name"
         $script:SignedIn[$Tool] = $true
+        Add-SignInEnd $Tool $true
     } else {
+        Add-SignInEnd $Tool $false
         Fail "The $Name sign-in did not finish."
         Info "No problem - it can be done again later by running this setup once more."
     }
@@ -1728,7 +1749,6 @@ if (-not $DiagnoseOnly) {
     if ($script:CanSignIn) {
         Info "Three sign-ins, one after another. Each one opens your browser."
         Info "Use the GitHub account you made for the workshop."
-        Write-TextFile $script:StatusFile "sign-in`r`nThe setup window is waiting for the student to sign in.`r`n" | Out-Null
     }
 
     Invoke-SignIn -Tool 'gh' -Name 'GitHub' -Number 1 -Lines @(
