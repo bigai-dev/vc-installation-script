@@ -194,6 +194,8 @@ watcher straight away** with the new first line — until the first line is
 |---|---|---|
 | `running` | Installing and checking tools. Can take 5–30 minutes and may look stuck for a few minutes at a time. | Nothing new. If a watcher ended with no change, send one short line ("Still installing — that's normal, leave the window open"), at most once every 10 minutes. |
 | `permission` | (Windows) The pop-up **"Do you want to allow this app to make changes?"** is on the student's screen right now. | Tell the student, in one short line, to click **Yes** (or to enter this laptop's password or PIN if it asks for that). Do not ask them to reply. The line goes back to `running` by itself the moment they answer. It can come up more than once. |
+| `long-wait` | A long, quiet part has started: the setup is installing something big and shows almost nothing while it does. The lines below say `what:` is being installed and `how-long:` it usually takes. **No pop-up appears and the student has nothing to do.** (Mac: Apple's command line tools. Windows: the second window installing Python, Node.js, Git and the like.) | **Tell the student now, in the chat** — they are looking at you, not at the setup window. One or two short lines: what is being installed, how long it usually takes, that no pop-up will appear, that they do not need to do anything, and that you will tell them when it moves on. Do not ask them to reply. If a watcher ends and the first line is still `long-wait`, send one short line ("Still installing — that's normal, keep the window open"), at most once every 10 minutes. |
+| `apple-tools` | (Mac, rare) Apple is showing a box to install its **Command Line Tools**. | Tell the student to click **Install** (not **Get Xcode**), then **Agree**, and that if they cannot see the box it may be hiding behind another window — a new icon in the Dock at the bottom of the screen; click it. It then downloads for 5–15 minutes. Do not ask them to reply; the line goes back to `running` by itself when it has finished. |
 | `sign-in github` | The window is waiting for the GitHub sign-in. | Tell the student it is time to sign in to GitHub and give the GitHub steps from "The three sign-ins" below. |
 | `sign-in supabase` | The window is waiting for the Supabase sign-in. | Say how GitHub ended (see below), then give the Supabase steps. |
 | `sign-in vercel` | The window is waiting for the Vercel sign-in. | Say how Supabase ended, then give the Vercel steps. |
@@ -205,6 +207,11 @@ Rules while watching:
 
 - **One message per change.** Speak when the first line changes; do not send a
   message for every check.
+- **How a long wait ended** is in a line below the first one once the first
+  line is `running` again: `long-wait: finished` — tell the student in one
+  short line that that part is done and the setup has moved on.
+  `long-wait: not-finished` — say nothing; the next first line (usually
+  `apple-tools`) tells you what to do.
 - **How the permission pop-up ended** is in a line below the first one:
   `permission: given` — say nothing, or at most "Thanks — installing now".
   `permission: not-given` — they clicked No or closed it; tell them that is
@@ -260,8 +267,16 @@ fine, see Step 7.
 - **Windows asks for a password or PIN instead of Yes/No:** they enter the one
   for this laptop. If they do not know it, they close that pop-up; the setup
   carries on with what it can do and the result will show what is missing.
-- **Mac: a box about "Command Line Tools":** click **Install**, wait for it,
-  reply `done`.
+- **Mac: a box about "Command Line Tools":** click **Install** (not **Get
+  Xcode**), then **Agree**. The setup window carries on by itself when it has
+  finished — no reply and no key press needed.
+- **Mac: the window says "Still installing Apple's command line tools":**
+  normal. Apple shows no progress bar; it can take 5–15 minutes, longer on
+  slow Wi-Fi. They keep waiting.
+- **"Is it stuck?"** Each stage in the setup window is numbered, for example
+  `(step 5 of 13)`, and during the long parts a new line appears every minute.
+  If the student asks, tell them to look for the newest step number or the
+  newest "Still installing" line — if it is there, the setup is working.
 - **Antivirus pop-up about the setup:** choose **Allow**.
 - **The laptop went to sleep:** wake it; the setup continues by itself.
 - **The student closed the setup window by mistake:** open it again with

@@ -114,7 +114,23 @@ else
     C_CYAN=""; C_GREEN=""; C_YELLOW=""; C_RED=""; C_GRAY=""; C_RESET=""
 fi
 say()  { printf '%s%s%s\n' "${2:-}" "$1" "$C_RESET"; }
-step() { printf '\n%s==> %s%s\n' "$C_CYAN" "$1" "$C_RESET"; }
+# Every stage is numbered ("step 3 of 13"), so anyone glancing at the window
+# can see it is moving and how far along it is (students thought a quiet
+# window had frozen, Dec 2026). The number goes AFTER the name, so anything
+# that looks for "==> Checking ..." still finds it.
+# 11 stages always run; Claude Code and the sign-ins are skipped by options.
+STEP_NO=0
+STEP_TOTAL=11
+if [ "$SKIP_CLAUDE_CODE" -eq 0 ] && [ "$DIAGNOSE_ONLY" -eq 0 ]; then STEP_TOTAL=$((STEP_TOTAL + 1)); fi
+if [ "$DIAGNOSE_ONLY" -eq 0 ]; then STEP_TOTAL=$((STEP_TOTAL + 1)); fi
+step() {
+    STEP_NO=$((STEP_NO + 1))
+    if [ "$STEP_NO" -le "$STEP_TOTAL" ]; then
+        printf '\n%s==> %s  (step %s of %s)%s\n' "$C_CYAN" "$1" "$STEP_NO" "$STEP_TOTAL" "$C_RESET"
+    else
+        printf '\n%s==> %s%s\n' "$C_CYAN" "$1" "$C_RESET"
+    fi
+}
 ok()   { printf '%s    [OK] %s%s\n' "$C_GREEN" "$1" "$C_RESET"; }
 warn() { printf '%s    [!]  %s%s\n' "$C_YELLOW" "$1" "$C_RESET"; }
 fail() { printf '%s    [X]  %s%s\n' "$C_RED" "$1" "$C_RESET"; }
@@ -611,25 +627,85 @@ clt_works() {
     /usr/bin/git --version >/dev/null 2>&1
 }
 
+# Tell Claude (through the status file) that a long, quiet part has started,
+# so Claude can tell the student in the chat - that is where the student is
+# looking, not at this window.
+#   line 1:  long-wait      (while it runs)   then   running
+#   later:   what: ... / how-long: ...        then   long-wait: finished | not-finished
+LONG_WAIT_OPEN=0
+note_long_wait() {      # $1 = what is being installed, $2 = how long it usually takes
+    [ -n "$STATUS_FILE" ] || return 0
+    LONG_WAIT_OPEN=1
+    printf 'long-wait\nwhat: %s\nhow-long: %s\nThe setup is installing this inside its own window. No pop-up will appear and the student does not need to do anything.\n' \
+        "$1" "$2" > "$STATUS_FILE" 2>/dev/null || true
+}
+note_long_wait_end() {  # $1 = finished | not-finished
+    [ "$LONG_WAIT_OPEN" -eq 1 ] || return 0
+    LONG_WAIT_OPEN=0
+    [ -n "$STATUS_FILE" ] || return 0
+    printf 'running\nlong-wait: %s\n' "$1" > "$STATUS_FILE" 2>/dev/null || true
+}
+
 # Ask Software Update for the newest Command Line Tools and install them.
 install_clt_quietly() {
     # This placeholder file makes softwareupdate list the Command Line Tools.
     local placeholder=/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress label
     info "Type your Mac password if asked (nothing shows while you type)."
     sudo /usr/bin/touch "$placeholder" || return 1
+    # Only now, with the password typed: from here on nothing is asked.
+    note_long_wait "Apple's command line tools" "5-15 minutes"
     info "Looking up Apple's command line tools in Software Update (about a minute)..."
-    label=$(/usr/sbin/softwareupdate -l 2>/dev/null |
+    info "No pop-up appears for this. It installs here, in this window."
+    # The lookup can hang for a long time on a weak connection, with nothing on
+    # screen (students saw a frozen window, Dec 2026). Run it with a limit of
+    # 5 minutes and say every minute that it is still looking. If it runs out
+    # of time, the caller opens Apple's own installer box instead.
+    local list_file list_pid waited=0
+    list_file=$(mktemp /tmp/vca-clt-list.XXXXXX)
+    /usr/sbin/softwareupdate -l >"$list_file" 2>/dev/null &
+    list_pid=$!
+    while kill -0 "$list_pid" 2>/dev/null; do
+        sleep 5; waited=$((waited + 5))
+        if [ "$waited" -ge 300 ]; then
+            kill "$list_pid" 2>/dev/null
+            warn "Software Update did not answer within 5 minutes."
+            break
+        fi
+        [ $((waited % 60)) -ne 0 ] || info "Still looking - $((waited / 60)) min so far. This is normal."
+    done
+    wait "$list_pid" 2>/dev/null
+    label=$(cat "$list_file" 2>/dev/null |
         grep -B 1 -E 'Command Line Tools' |
         awk -F'*' '/^ *\*/ {print $2}' |
         sed -e 's/^ *Label: //' -e 's/^ *//' |
         sort -V | tail -n 1)
+    rm -f "$list_file"
     if [ -z "$label" ]; then
         sudo /bin/rm -f "$placeholder"
         warn "Software Update didn't offer the command line tools."
         return 1
     fi
     info "Installing \"$label\" - about 1 GB, usually 5-15 minutes. Please wait..."
-    if ! sudo /usr/sbin/softwareupdate -i "$label"; then
+    info "Apple shows no progress bar for this, so a line appears here every minute."
+    # Apple's installer prints next to nothing while it downloads, so the
+    # window looked frozen and students closed it (Dec 2026). Say so every
+    # minute. The install itself stays in the foreground, unchanged.
+    local started hb rc
+    started=$(date +%s)
+    # The loop's own "sleep" must die with it: left behind, it keeps this
+    # window's log open for up to a minute after the script has finished, and
+    # the end of the log is lost if the window closes first (cloud test, Dec 2026).
+    ( nap=""
+      trap '[ -z "$nap" ] || kill "$nap" 2>/dev/null; exit 0' TERM
+      while :; do
+          sleep 60 & nap=$!
+          wait "$nap"
+          info "Still installing Apple's command line tools - $(( ($(date +%s) - started) / 60 )) min so far. This is normal, please keep waiting."
+      done ) &
+    hb=$!
+    sudo /usr/sbin/softwareupdate -i "$label"; rc=$?
+    kill "$hb" 2>/dev/null; wait "$hb" 2>/dev/null
+    if [ "$rc" -ne 0 ]; then
         sudo /bin/rm -f "$placeholder"
         return 1
     fi
@@ -658,18 +734,42 @@ else
         sudo /usr/bin/xcode-select --switch "$CLT_DIR" || true
     fi
     if clt_works || install_clt_quietly; then
+        note_long_wait_end finished
         ok "Apple's command line tools work: $(xcode-select -p)"
     else
+        note_long_wait_end not-finished
         # Fallback: Apple's own pop-up. Wait for it here, so nobody has to
         # start the script again.
         warn "Couldn't install them automatically - opening Apple's installer instead."
-        say "  In the window that appears, click 'Install' - NOT 'Get Xcode' - then 'Agree'." "$C_YELLOW"
+        say "  In the box that appears, click 'Install' - NOT 'Get Xcode' - then 'Agree'." "$C_YELLOW"
+        say "  Can't see the box? It may be hiding behind this window: look for a new" "$C_YELLOW"
+        say "  icon in the Dock (bottom of the screen) and click it." "$C_YELLOW"
+        # A note for Claude: the student has something to click now.
+        [ -z "$STATUS_FILE" ] || printf 'apple-tools\nApple is showing a box to install its Command Line Tools. The student clicks Install (not Get Xcode), then Agree.\n' > "$STATUS_FILE" 2>/dev/null || true
         xcode-select --install >/dev/null 2>&1 || true
+        # Apple's box likes to open behind other windows. Bring it forward.
+        ( sleep 3; /usr/bin/osascript -e 'tell application "Install Command Line Developer Tools" to activate' ) >/dev/null 2>&1 &
         if [ -t 0 ]; then
-            printf '%s' "  When the installer says it's done, press Return here to continue... "
-            read -r _ || true
-            sudo /usr/bin/xcode-select --switch "$CLT_DIR" 2>/dev/null || true
+            # Carry on by itself as soon as the tools work - nobody has to come
+            # back and press a key (students didn't know to, Dec 2026). Give it
+            # up to 45 minutes, and say every minute that it is still waiting.
+            info "This window carries on by itself when Apple's installer has finished."
+            clt_wait=0; clt_good=0
+            while [ "$clt_wait" -lt 270 ]; do
+                sleep 10; clt_wait=$((clt_wait + 1))
+                if [ -x "$CLT_DIR/usr/bin/git" ] && "$CLT_DIR/usr/bin/git" --version >/dev/null 2>&1 &&
+                   ! pgrep -f "Install Command Line Developer Tools" >/dev/null 2>&1; then
+                    # Seen working twice in a row, so the installer is really done.
+                    clt_good=$((clt_good + 1))
+                    [ "$clt_good" -ge 2 ] && break
+                else
+                    clt_good=0
+                fi
+                [ $((clt_wait % 6)) -ne 0 ] || info "Waiting for Apple's installer - $((clt_wait / 6)) min so far..."
+            done
+            clt_works || sudo /usr/bin/xcode-select --switch "$CLT_DIR" 2>/dev/null || true
         fi
+        [ -z "$STATUS_FILE" ] || printf 'running\n' > "$STATUS_FILE" 2>/dev/null || true
         if clt_works; then
             ok "Apple's command line tools work: $(xcode-select -p)"
         else

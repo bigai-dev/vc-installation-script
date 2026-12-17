@@ -307,6 +307,19 @@ jobs:
           }
           exit $bad
 
+      - name: The stages are numbered, and the count comes out right
+        shell: powershell
+        run: |
+          # "step 3 of 15" tells a student the window is still moving. The
+          # last stage must be "step N of N", or the count is wrong.
+          $log = Get-ChildItem "$env:TEMP\fix-vibecode-2*.log" | Sort-Object LastWriteTime | Select-Object -Last 1
+          $text = Get-Content $log.FullName -Raw
+          [regex]::Matches($text, '\(step \d+ of \d+\)') | Select-Object -Last 3 | ForEach-Object { Write-Host $_.Value }
+          $bad = 0
+          if ($text -notmatch '\(step 1 of ') { Write-Host "::error::The stages are not numbered"; $bad++ }
+          if ($text -notmatch '\(step (\d+) of \1\)') { Write-Host "::error::The last stage is not 'step N of N'"; $bad++ }
+          exit $bad
+
       - name: The result list was saved for Claude and the team
         shell: powershell
         run: |
@@ -632,6 +645,15 @@ jobs:
             grep -qF -- "$want" "$log" || { echo "::error::Missing line in the result list: '$want'"; bad=1; }
           done
           exit $bad
+
+      - name: The stages are numbered, and the count comes out right
+        run: |
+          # "step 3 of 13" tells a student the window is still moving. The
+          # last stage must be "step N of N", or the count is wrong.
+          log=$(ls -t /tmp/fix-vibecode-*.log 2>/dev/null | head -n 1)
+          grep -E '\(step [0-9]+ of [0-9]+\)' "$log" | tail -n 3
+          grep -q '(step 1 of ' "$log" || { echo "::error::The stages are not numbered"; exit 1; }
+          grep -Eq '\(step ([0-9]+) of \1\)' "$log" || { echo "::error::The last stage is not 'step N of N'"; exit 1; }
 
       - name: Apple's command line tools were installed without the pop-up
         if: matrix.clt
