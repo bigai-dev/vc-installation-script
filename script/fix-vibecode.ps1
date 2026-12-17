@@ -175,7 +175,29 @@ function Set-Result {
 
 # ---------- Output helpers ----------
 function Say($msg, $color = "White") { Write-Host $msg -ForegroundColor $color }
-function Step($msg)  { Write-Host ""; Write-Host "==> $msg" -ForegroundColor Cyan }
+# Every stage is numbered ("step 3 of 15"), so anyone glancing at the window
+# can see it is moving and how far along it is (students thought a quiet
+# window had frozen, Dec 2026). The number goes AFTER the name, so anything
+# that looks for "==> Checking ..." still finds it. The second (permission)
+# window is short and is not numbered.
+$script:StepNo = 0
+$script:StepTotal = 0
+if (-not $MachineToolsOnly) {
+    # A check-only run has 11 stages; a full run adds the two "does it work in
+    # a new window" checks and the sign-ins, and Claude Code unless skipped.
+    $script:StepTotal = 11
+    if (-not $DiagnoseOnly) {
+        $script:StepTotal = 14
+        if (-not $SkipClaudeCode) { $script:StepTotal = 15 }
+    }
+}
+function Step($msg) {
+    $script:StepNo++
+    $label = ''
+    if ($script:StepNo -le $script:StepTotal) { $label = "  (step $($script:StepNo) of $($script:StepTotal))" }
+    Write-Host ""
+    Write-Host "==> $msg$label" -ForegroundColor Cyan
+}
 function OK($msg)    { Write-Host "    [OK] $msg" -ForegroundColor Green }
 function Warn($msg)  { Write-Host "    [!]  $msg" -ForegroundColor Yellow }
 function Fail($msg)  { Write-Host "    [X]  $msg" -ForegroundColor Red }
@@ -359,6 +381,19 @@ function Write-PermissionAsk {
     if ($DiagnoseOnly -or $MachineToolsOnly) { return }
     $text = "permission`r`nWindows is asking the student: 'Do you want to allow this app to make changes?' They click Yes.`r`n$($script:PermissionNotes)"
     Write-TextFile $script:StatusFile $text | Out-Null
+}
+# A long, quiet part (the second window installing): tell Claude, so Claude
+# can tell the student in the chat - that is where the student is looking.
+#   line 1:  long-wait      (while it runs)   then   running
+#   later:   what: ... / how-long: ...        then   long-wait: finished
+function Write-LongWait([string]$What, [string]$HowLong) {
+    if ($DiagnoseOnly -or $MachineToolsOnly) { return }
+    $text = "long-wait`r`nwhat: $What`r`nhow-long: $HowLong`r`nA second window is installing these and closes by itself. No more pop-ups are expected and the student does not need to do anything.`r`n$($script:PermissionNotes)"
+    Write-TextFile $script:StatusFile $text | Out-Null
+}
+function Write-LongWaitEnd {
+    if ($DiagnoseOnly -or $MachineToolsOnly) { return }
+    Write-TextFile $script:StatusFile "running`r`nlong-wait: finished`r`n$($script:PermissionNotes)" | Out-Null
 }
 function Write-PermissionAnswer([bool]$Given) {
     if ($DiagnoseOnly -or $MachineToolsOnly) { return }
@@ -631,6 +666,7 @@ if (-not $DiagnoseOnly -and -not $MachineToolsOnly -and $openPermissionWindow) {
     $missingTools = @(Get-MissingMachineTools)
     $needPermission = @($missingTools | Where-Object { $_ -ne 'claude' })
     if ($needPermission.Count -gt 0) {
+        $script:StepTotal++   # this stage only exists when something is missing
         Step "Installing the tools that need Windows permission"
         Info "To install: $($missingTools -join ', ')"
         Write-Host ""
@@ -683,13 +719,24 @@ exit $code
         }
         if ($child) {
             Info "Waiting for the second window to finish. This can take 5-15 minutes..."
+            Info "A line appears here every minute, so you can see it is still going."
+            Write-LongWait "the tools that need Windows permission ($($needPermission -join ', '))" '5-15 minutes'
             # This window must not carry on while that one is still installing.
+            $waitStart = Get-Date
             try {
                 $null = $child.Handle
-                $child.WaitForExit()
+                while (-not $child.WaitForExit(60000)) {
+                    Info "Still installing in the second window - $([int]((Get-Date) - $waitStart).TotalMinutes) min so far. This is normal."
+                }
             } catch {
-                while (Get-Process -Id $child.Id -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 3 }
+                $ticks = 0
+                while (Get-Process -Id $child.Id -ErrorAction SilentlyContinue) {
+                    Start-Sleep -Seconds 3
+                    $ticks++
+                    if ($ticks % 20 -eq 0) { Info "Still installing in the second window - $([int]($ticks / 20)) min so far. This is normal." }
+                }
             }
+            Write-LongWaitEnd
             $childCode = $null
             try { $childCode = $child.ExitCode } catch { }
             if ($childCode -eq 0) { OK "The second window has finished." }
