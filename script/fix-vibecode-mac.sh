@@ -692,7 +692,14 @@ install_clt_quietly() {
     # minute. The install itself stays in the foreground, unchanged.
     local started hb rc
     started=$(date +%s)
-    ( while sleep 60; do
+    # The loop's own "sleep" must die with it: left behind, it keeps this
+    # window's log open for up to a minute after the script has finished, and
+    # the end of the log is lost if the window closes first (cloud test, Dec 2026).
+    ( nap=""
+      trap '[ -z "$nap" ] || kill "$nap" 2>/dev/null; exit 0' TERM
+      while :; do
+          sleep 60 & nap=$!
+          wait "$nap"
           info "Still installing Apple's command line tools - $(( ($(date +%s) - started) / 60 )) min so far. This is normal, please keep waiting."
       done ) &
     hb=$!
